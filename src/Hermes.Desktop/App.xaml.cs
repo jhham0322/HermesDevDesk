@@ -42,6 +42,8 @@ public partial class App : Application
             { window.Show(); window.Dispatcher.BeginInvoke(async () => { try { await window.RunContinuationUiChecks(data); await window.ShutdownController(); Shutdown(0); } catch (Exception ex) { File.WriteAllText(Path.Combine(data, "continuation-ui-error.txt"), ex.ToString()); await window.ShutdownController(); Shutdown(1); } }); }
             else if (e.Args.Contains("--tool-card-visibility-smoke") || e.Args.Contains("--tool-card-restart-smoke"))
             { window.Show(); window.Dispatcher.BeginInvoke(async () => { try { await window.RunToolCardVisibilityChecks(data, e.Args.Contains("--tool-card-restart-smoke")); await window.ShutdownController(); Shutdown(0); } catch (Exception ex) { File.WriteAllText(Path.Combine(data, "tool-card-error.txt"), ex.ToString()); await window.ShutdownController(); Shutdown(1); } }); }
+            else if (e.Args.Contains("--history-navigation-smoke"))
+            { window.Show(); window.Dispatcher.BeginInvoke(async () => { try { await window.RunHistoryNavigationChecks(data); await window.ShutdownController(); Shutdown(0); } catch (Exception ex) { File.WriteAllText(Path.Combine(data, "history-navigation-error.txt"), ex.ToString()); await window.ShutdownController(); Shutdown(1); } }); }
             else if (e.Args.Contains("--conversation-title-smoke"))
             { window.Show(); window.Dispatcher.BeginInvoke(async () => { try { await window.RunConversationTitleChecks(data); await window.ShutdownController(); Shutdown(0); } catch (Exception ex) { File.WriteAllText(Path.Combine(data, "conversation-title-error.txt"), ex.ToString()); await window.ShutdownController(); Shutdown(1); } }); }
             else if (e.Args.Contains("--command-input-smoke"))
