@@ -35,7 +35,14 @@ public partial class MainWindow
    phases.Add(await Measure("open",()=>{Tasks.SelectedItem=other;Tasks.SelectedItem=task;}));
    phases.Add(await Measure("input-scroll",()=>{Prompt.AppendText("x");ConversationScroll.ScrollToVerticalOffset(Math.Max(0,ConversationScroll.VerticalOffset-20));}));
    task.Transcript[^1]=task.Transcript[^1] with{Kind="에이전트 스트림"};Refresh();
-   phases.Add(await Measure("stream-refresh",()=>{task.Transcript[^1]=task.Transcript[^1] with{Text=task.Transcript[^1].Text+" delta"};Refresh();}));
+   var live=MessageStack.Children[^1];
+   var shownTask=CurrentTask;
+   phases.Add(await Measure("stream-refresh",()=>{task.Transcript[^1]=task.Transcript[^1] with{Text=task.Transcript[^1].Text+" delta"};QueueTranscriptRefresh(task.Id);ApplyQueuedStreamRefresh();}));
+   if(!ReferenceEquals(live,MessageStack.Children[^1])||!ReferenceEquals(shownTask,CurrentTask)||
+      renderedEntries[MessageStack.Children.Count-1].Text!=task.Transcript[^1].Text)throw new IOException("Visible stream delta did not update in place");
+   other.Transcript.Add(new("에이전트 스트림","unselected response must stay in its own chat",DateTime.UtcNow));
+   QueueTranscriptRefresh(other.Id); ApplyQueuedStreamRefresh();
+   if(!ReferenceEquals(shownTask,CurrentTask)||renderedEntries.Values.Any(e=>e.Text.Contains("unselected response")))throw new IOException("Unselected stream changed the visible chat");
    phases.Add(await Measure("save-only",()=>desk.Store.Save(desk.State)));
    phases.Add(await Measure("save-ui-refresh",()=>desk.Save()));
    if(MessageStack.Children.Count>40||Prompt.Text.Length==0||desk.Store.Load().Tasks.Single(t=>t.Id==task.Id).Transcript.Count!=count)throw new IOException("UI responsiveness fixture lost state or exceeded realized view bound");

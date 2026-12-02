@@ -22,10 +22,34 @@ public partial class MainWindow
     private readonly System.Windows.Threading.DispatcherTimer draftSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(700) };
     private readonly System.Windows.Threading.DispatcherTimer refreshTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private string sidebarStamp = "";
+    private bool fullRefreshPending;
+    private string? transcriptRefreshTask;
     private void QueueRefresh()
     {
         if (closing) return;
+        fullRefreshPending = true;
         if (!refreshTimer.IsEnabled) refreshTimer.Start();
+    }
+    private void QueueTranscriptRefresh(string taskId)
+    {
+        if (closing) return;
+        if (!string.IsNullOrWhiteSpace(Search.Text)) { QueueRefresh(); return; }
+        if (CurrentTask?.Id != taskId) return;
+        transcriptRefreshTask = taskId;
+        if (!refreshTimer.IsEnabled) refreshTimer.Start();
+    }
+    private void ApplyQueuedStreamRefresh()
+    {
+        refreshTimer.Stop();
+        var full = fullRefreshPending;
+        var taskId = transcriptRefreshTask;
+        fullRefreshPending = false;
+        transcriptRefreshTask = null;
+        if (full || !string.IsNullOrWhiteSpace(Search.Text)) { Refresh(); return; }
+        if (CurrentTask is not { } task || task.Id != taskId) return;
+        if (!userRequestsOnly) RenderConversation();
+        TaskStatus.Text = task.Status + "  /  " + task.Updated.ToLocalTime().ToString("g");
+        if (TaskDetails.IsVisible) TaskDetails.Text = Review.Detail(desk.State, task);
     }
 
     private void InitializeShell()
@@ -40,7 +64,7 @@ public partial class MainWindow
         InitializeLearningPanel();
         InitializeProcessPanel();
         GitRunner.Executable = desk.State.Desktop.GitExecutable;
-        refreshTimer.Tick += (_, _) => { refreshTimer.Stop(); Refresh(); };
+        refreshTimer.Tick += (_, _) => ApplyQueuedStreamRefresh();
         InspectorSplitter.DragCompleted += (_, _) => SaveInspectorWidth();
         InspectorTabs.SelectedIndex = Math.Clamp(desk.State.Desktop.InspectorTabIndex, 0, InspectorTabs.Items.Count - 1);
         InspectorTabs.SelectionChanged += (_, e) => { if (ReferenceEquals(e.OriginalSource, InspectorTabs) && InspectorTabs.SelectedIndex >= 0) { desk.State.Desktop.InspectorTabIndex = InspectorTabs.SelectedIndex; desk.Store.Save(desk.State); } };
@@ -192,13 +216,14 @@ public partial class MainWindow
         if (stamp == sidebarStamp) return; sidebarStamp = stamp;
         SidebarGroups.Children.Clear();
         chatSelectionRows.Clear();
-        IEnumerable<WorkItem> Visible(ProjectEntry? project = null) => desk.Search(Search.Text, project?.Id, ArchivedOnly.IsChecked == true);
+        var matching = desk.Search(Search.Text, null, ArchivedOnly.IsChecked == true);
+        var byProject = matching.ToLookup(task => task.ProjectId);
         if (ChatSelectionMode.IsChecked == true) selectedChatIds.IntersectWith(BulkChatCandidates().Select(task => task.Id));
-        var pins = Visible().Where(t => t.Pinned).ToList();
+        var pins = matching.Where(t => t.Pinned).ToList();
         if (pins.Count > 0) { SidebarGroups.Children.Add(new TextBlock { Text = "고정됨", Foreground = Brush("Muted"), FontSize = 12, Margin = new Thickness(10, 8, 0, 6) }); foreach (var pin in pins) SidebarGroups.Children.Add(TaskButton(pin)); }
         foreach (var project in desk.State.Projects)
         {
-            var tasks = Visible(project).ToList(); if (Search.Text.Length > 0 && tasks.Count == 0) continue;
+            var tasks = byProject[project.Id]; if (Search.Text.Length > 0 && !tasks.Any()) continue;
             var header = new StackPanel { Orientation = Orientation.Horizontal }; header.Children.Add(MakeIcon("folder"));
             header.Children.Add(new TextBlock { Text = project.Name, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 260, FontSize = 18 });
             var panel = new StackPanel();

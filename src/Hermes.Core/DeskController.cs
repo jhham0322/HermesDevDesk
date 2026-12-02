@@ -48,6 +48,7 @@ public sealed partial class DeskController : IAsyncDisposable
     public List<ServerRequest> Approvals { get; } = [];
     public event Action? Changed;
     public event Action? StreamChanged;
+    public event Action<string>? TranscriptStreamChanged;
     public event Action<string>? Diagnostic;
     public Func<WorkItem, JsonElement, Task<BrowserToolResult>>? BrowserTool { get; set; }
     public Func<WorkItem, JsonElement, Task<ComputerToolResult>>? ComputerTool { get; set; }
@@ -157,11 +158,12 @@ public sealed partial class DeskController : IAsyncDisposable
         Save(); return ProviderCheckStatus;
     }
     public void Save() { dirty = false; Store.Save(State); Changed?.Invoke(); }
-    private void SaveStream()
+    private void SaveStream(string? transcriptTaskId = null)
     {
         if (!batchPersistence) { Save(); return; }
         if (!dirty) { dirty = true; persistenceTimer.Change(2000, Timeout.Infinite); }
-        StreamChanged?.Invoke();
+        if (transcriptTaskId is null) StreamChanged?.Invoke();
+        else TranscriptStreamChanged?.Invoke(transcriptTaskId);
     }
     private ProjectEntry? ExistingProject(string root)
     {
@@ -720,7 +722,9 @@ public sealed partial class DeskController : IAsyncDisposable
                     if (task.Transcript[i].ItemId == eventItem.Text("id") && task.Transcript[i].Origin.Length == 0)
                         task.Transcript[i] = task.Transcript[i] with { Origin = tool.Length > 0 ? "도구: " + tool : "도구: " + type, Stage = e.Method == "item/completed" ? "검증" : "중간보고" };
         }
-        if (e.Method is "item/started" or "item/completed" or "turn/diff/updated" or "turn/plan/updated" or "item/reasoning/summaryTextDelta" or "item/agentMessage/delta" or "item/commandExecution/outputDelta" or "thread/tokenUsage/updated") SaveStream();
+        if (e.Method is "item/reasoning/summaryTextDelta" or "item/agentMessage/delta" or "item/commandExecution/outputDelta")
+            SaveStream(task.Id);
+        else if (e.Method is "item/started" or "item/completed" or "turn/diff/updated" or "turn/plan/updated" or "thread/tokenUsage/updated") SaveStream();
         else Save();
     }
     // The bundled engine omits dynamic tools for its built-in gpt-6-luna profile.

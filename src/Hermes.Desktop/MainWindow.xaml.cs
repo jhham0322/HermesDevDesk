@@ -31,7 +31,7 @@ public partial class MainWindow : Window
     public MainWindow(string data)
     {
         InitializeComponent(); InitializeMaximizeBounds();
-        desk = new(data, a => Dispatcher.BeginInvoke(a)); desk.Changed += Refresh; desk.StreamChanged += QueueRefresh;
+        desk = new(data, a => Dispatcher.BeginInvoke(a)); desk.Changed += Refresh; desk.StreamChanged += QueueRefresh; desk.TranscriptStreamChanged += QueueTranscriptRefresh;
         ShowProgressSummaries.IsChecked = desk.State.Desktop.ShowProgressSummaries;
         InitializeWindowPersistence();
         InitializeShell();

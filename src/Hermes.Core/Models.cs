@@ -101,6 +101,7 @@ public sealed class StateStore
 {
     public int SaveCount { get; private set; }
     private readonly string path;
+    private static readonly JsonSerializerOptions SnapshotOptions = new() { WriteIndented = true };
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, object> PathLocks = new(StringComparer.OrdinalIgnoreCase);
     private readonly object sync;
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<TranscriptEntry, SanitizedEntry> sanitizedEntries = new();
@@ -159,12 +160,11 @@ public sealed class StateStore
             if (sanitized != null) task.Transcript = sanitized;
         }
         foreach (var process in state.Processes) { process.Goal = ExecutionMemory.Clean(process.Goal, 100000); process.Detail = ExecutionMemory.Clean(process.Detail, 4000); }
-        var json = JsonSerializer.Serialize(state, new JsonSerializerOptions { WriteIndented = true });
-        CommitSnapshot(json);
+        CommitSnapshot(state);
         SaveCount++;
         }
     }
-    private void CommitSnapshot(string json)
+    private void CommitSnapshot(AppState state)
     {
         // Never overwrite an interrupted save or another StateStore instance's staging file.
         var suffix = "." + Guid.NewGuid().ToString("N") + ".pending";
@@ -172,8 +172,8 @@ public sealed class StateStore
         var backupPending = path + ".backup" + suffix;
         using (var output = new FileStream(pending, FileMode.CreateNew, FileAccess.Write, FileShare.None))
         {
-            using var writer = new StreamWriter(output, new System.Text.UTF8Encoding(false), 4096, leaveOpen: true);
-            writer.Write(json); writer.Flush(); output.Flush(flushToDisk: true);
+            JsonSerializer.Serialize(output, state, SnapshotOptions);
+            output.Flush(flushToDisk: true);
         }
         try
         {
