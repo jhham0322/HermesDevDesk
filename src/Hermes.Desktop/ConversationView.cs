@@ -20,6 +20,7 @@ public partial class MainWindow
     private string CommandExpansionKey(TranscriptEntry entry) => (CurrentTask?.Id ?? "empty") + ":" + (entry.ItemId ?? entry.At.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + entry.Kind);
     private string? renderedConversation;
     private int renderedOffset;
+    private int renderedEntryCount;
     private int? historyEnd;
     private int? readingEnd;
     private bool scrollFollowPending;
@@ -116,14 +117,14 @@ public partial class MainWindow
 
     private void MoveUserRequest(int direction)
     {
-        var count = ConversationEntries().Count;
+        var entries = ConversationEntries();
+        var count = entries.Count;
         var current = Math.Min(historyEnd ?? readingEnd ?? count, count);
         var target = current + direction;
         if (target < 1 || target > count) return;
         readingEnd = null;
         historyEnd = target;
-        conversationStamp = "";
-        RenderConversation();
+        RenderConversation(entries);
         ConversationScroll.ScrollToEnd();
     }
 
@@ -211,8 +212,8 @@ public partial class MainWindow
     { historyEnd = readingEnd = null; conversationStamp = ""; RenderConversation(); QueueConversationFollow(); }
     private void ConversationNewer_Click(object sender, RoutedEventArgs e)
     {
-        var count = ConversationEntries().Count;
         if (userRequestsOnly) { MoveUserRequest(1); return; }
+        var count = ConversationEntries().Count;
         var next = (historyEnd ?? readingEnd ?? count) + ConversationPageSize;
         readingEnd = null;
         historyEnd = next >= count ? null : next;
@@ -246,15 +247,26 @@ public partial class MainWindow
         (desk.State.Desktop.ShowProgressSummaries || !ProgressMessages.IsHiddenWhenProgressOff(entry)) &&
         (desk.State.Desktop.ShowHermesToolMessages || !ProgressMessages.IsHiddenWhenHermesToolsOff(entry));
 
-    private void RenderConversation()
+    private void RenderConversation(List<TranscriptEntry>? entries = null)
     {
-        var entries = ConversationEntries();
+        entries ??= ConversationEntries();
         if (renderedConversation != CurrentTask?.Id) historyEnd = readingEnd = null;
         var end = Math.Min(historyEnd ?? readingEnd ?? entries.Count, entries.Count);
         var offset = Math.Max(0, end - ConversationPageSize);
-        var stamp = offset + ":" + end + ":" + (CurrentTask?.Id ?? "empty") + ":" + entries.Count + ":" + string.Join('|', entries.Skip(offset).Take(end - offset).Select(e => e.GetHashCode()));
-        if (stamp == conversationStamp) return;
-        conversationStamp = stamp;
+        var taskId = CurrentTask?.Id;
+        var length = end - offset;
+        var sameTask = renderedConversation == taskId;
+        if (conversationStamp.Length != 0 && sameTask && renderedOffset == offset &&
+            renderedEntryCount == entries.Count && MessageStack.Children.Count == length)
+        {
+            var unchanged = true;
+            for (var i = 0; i < length; i++)
+                if (!renderedEntries.TryGetValue(i, out var rendered) || !ReferenceEquals(rendered, entries[offset + i]))
+                { unchanged = false; break; }
+            if (unchanged) return;
+        }
+        conversationStamp = "rendered";
+        renderedEntryCount = entries.Count;
 
         OlderMessages.IsEnabled = userRequestsOnly ? end > 1 : offset > 0;
         NewerMessages.IsEnabled = end < entries.Count;
@@ -262,23 +274,37 @@ public partial class MainWindow
             ? (entries.Count == 0 ? "사용자 요청 없음" : $"요청 {end} / {entries.Count}")
             : entries.Count == 0 ? (historyQuery.Length == 0 ? "" : "검색 결과 없음")
                 : (historyQuery.Length == 0 ? "" : "검색 결과 ") + $"{offset + 1}–{end} / {entries.Count}";
-        // Slide the bounded window without rebuilding retained messages.
-        if (renderedConversation == CurrentTask?.Id && offset > renderedOffset && offset - renderedOffset <= MessageStack.Children.Count)
+
+        // Keep the overlapping WPF controls when the visible window moves either way.
+        var oldLength = MessageStack.Children.Count;
+        var sharedStart = Math.Max(renderedOffset, offset);
+        var sharedEnd = Math.Min(renderedOffset + oldLength, end);
+        if (!sameTask || sharedEnd <= sharedStart)
         {
-            var remove = offset - renderedOffset;
-            for (var i = 0; i < remove; i++) MessageStack.Children.RemoveAt(0);
-            var retained = renderedEntries.Where(kv => kv.Key >= remove).ToList();
-            renderedEntries.Clear(); foreach (var kv in retained) renderedEntries[kv.Key - remove] = kv.Value;
-            renderedOffset = offset;
+            MessageStack.Children.Clear();
+            renderedEntries.Clear();
         }
-        if (renderedConversation != CurrentTask?.Id || renderedOffset != offset || MessageStack.Children.Count > entries.Count)
-        { MessageStack.Children.Clear(); renderedEntries.Clear(); renderedConversation = CurrentTask?.Id; renderedOffset = offset; }
+        else if (offset != renderedOffset || length != oldLength)
+        {
+            for (var i = oldLength - 1; i >= sharedEnd - renderedOffset; i--)
+                MessageStack.Children.RemoveAt(i);
+            for (var i = renderedOffset; i < sharedStart; i++)
+                MessageStack.Children.RemoveAt(0);
+            for (var i = offset; i < sharedStart; i++)
+                MessageStack.Children.Insert(0, new Border());
+            var retained = renderedEntries.Where(kv => kv.Key + renderedOffset >= sharedStart && kv.Key + renderedOffset < sharedEnd).ToList();
+            renderedEntries.Clear();
+            foreach (var kv in retained) renderedEntries[kv.Key + renderedOffset - offset] = kv.Value;
+        }
+        renderedOffset = offset;
+        renderedConversation = taskId;
         Welcome.Visibility = !userRequestsOnly && entries.Count == 0 && historyQuery.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         var index = 0;
-        foreach (var entry in entries.Skip(offset).Take(end - offset))
+        for (var i = offset; i < end; i++)
         {
+            var entry = entries[i];
             var position = index++;
-            if (renderedEntries.TryGetValue(position, out var previous) && previous == entry && position < MessageStack.Children.Count) continue;
+            if (renderedEntries.TryGetValue(position, out var previous) && ReferenceEquals(previous, entry) && position < MessageStack.Children.Count) continue;
             if (entry.Kind == "에이전트 스트림" && previous?.Kind == "에이전트 스트림" && position < MessageStack.Children.Count && MessageStack.Children[position] is Border { Child: StackPanel livePanel } && livePanel.Children[^1] is TextBox live)
             { live.Text = entry.Text; ((TextBlock)livePanel.Children[0]).Text = TranscriptPresentation.Label(entry); renderedEntries[position] = entry; continue; }
             UIElement view;

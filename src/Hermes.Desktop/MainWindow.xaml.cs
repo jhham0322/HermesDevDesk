@@ -51,11 +51,14 @@ public partial class MainWindow : Window
         try
         {
             var project = CurrentProject; var task = requestedTask ?? CurrentTask; var approval = CurrentApproval;
-            Projects.ItemsSource = desk.State.Projects.ToList(); Projects.SelectedItem = project ?? desk.State.Projects.FirstOrDefault();
+            if (!Projects.Items.Cast<ProjectEntry>().SequenceEqual(desk.State.Projects))
+                Projects.ItemsSource = desk.State.Projects.ToList();
+            Projects.SelectedItem = project ?? desk.State.Projects.FirstOrDefault();
             var projectTasks = desk.Search(Search.Text, SearchAll.IsChecked == true ? null : CurrentProject?.Id, ArchivedOnly.IsChecked == true);
             var projectId = CurrentProject?.Id;
             var remembered = projectId == null ? null : lastChatByProject.GetValueOrDefault((projectId, ArchivedOnly.IsChecked == true));
-            Tasks.ItemsSource = projectTasks;
+            if (!Tasks.Items.Cast<WorkItem>().SequenceEqual(projectTasks))
+                Tasks.ItemsSource = projectTasks;
             Tasks.SelectedItem = projectTasks.Contains(task!) && task?.ProjectId == projectId ? task
                 : projectTasks.FirstOrDefault(t => t.ProjectId == projectId && t.Id == remembered)
                 ?? projectTasks.FirstOrDefault(t => t.ProjectId == projectId);

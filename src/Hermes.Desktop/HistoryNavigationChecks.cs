@@ -77,10 +77,18 @@ public partial class MainWindow
         Filter(true); await Pump();
         Check(LastId() == "request-45" && AtConversationBottom && !NewerMessages.IsEnabled &&
             renderedEntries.Values.All(entry => entry.Kind == "사용자"), "requests-only hides replies and opens on the newest user request");
-        Click(OlderMessages); await Pump();
+        var originalPageViews = MessageStack.Children.Cast<UIElement>().ToArray();
+        var previousTimer = System.Diagnostics.Stopwatch.StartNew();
+        Click(OlderMessages); await Pump(); previousTimer.Stop();
+        Check(MessageStack.Children.Cast<UIElement>().Skip(1).SequenceEqual(originalPageViews.Take(39)),
+            "previous request retains exactly 39 of 40 existing WPF message controls");
         Check(LastId() == "request-44" && AtConversationBottom && NewerMessages.IsEnabled &&
             ConversationRange.Text == "요청 45 / 46", "previous request steps one request, not one page");
+        var previousPageViews = MessageStack.Children.Cast<UIElement>().ToArray();
         Click(NewerMessages); await Pump();
+        Check(MessageStack.Children.Cast<UIElement>().Take(39).SequenceEqual(previousPageViews.Skip(1)),
+            "next request retains exactly 39 of 40 existing WPF message controls");
+        checks.Add($"previous request navigation including WPF idle/layout: {previousTimer.ElapsedMilliseconds} ms");
         Check(LastId() == "request-45" && !NewerMessages.IsEnabled, "next request moves forward one and stops at the newest request");
         for (var i = 0; i < 45; i++) Click(OlderMessages);
         await Pump();
