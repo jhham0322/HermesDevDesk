@@ -593,6 +593,19 @@ public sealed partial class DeskController : IAsyncDisposable
         if (task.Status == "계속 실행 대기" || hasAttachments) return;
         await Engine.RequestAsync("turn/steer", new { threadId = task.ThreadId, expectedTurnId = task.TurnId, input = new[] { new { type = "text", text } } });
     }
+    // Never guess a conversation using the visible window, title, or list order.
+    private WorkItem? ResolveThreadOwner(string threadId)
+    {
+        if (string.IsNullOrWhiteSpace(threadId)) return null;
+        WorkItem? owner = null;
+        foreach (var candidate in State.Tasks)
+        {
+            if (!string.Equals(candidate.ThreadId, threadId, StringComparison.Ordinal)) continue;
+            if (owner != null) return null;
+            owner = candidate;
+        }
+        return owner != null && State.Projects.Any(p => p.Id == owner.ProjectId) ? owner : null;
+    }
     internal void Handle(ServerEvent e)
     {
         if (!State.Provider.IsChatGptPlanOAuth && company == null && e.Method == "account/updated" && e.Params.Text("authMode") != "chatgpt")
@@ -601,7 +614,7 @@ public sealed partial class DeskController : IAsyncDisposable
         { SubscriptionReady = false; AccountStatus = "기존 엔진 원격 연결 감지 · 이 클라이언트 종료"; _ = Engine!.DisposeAsync(); Changed?.Invoke(); return; }
         if (e.Method == "serverRequest/resolved")
         { var id = e.Params.Property("requestId")?.ToString(); Approvals.RemoveAll(a => a.Id.ToString() == id); Save(); return; }
-        var task = State.Tasks.FirstOrDefault(t => t.ThreadId == e.Params.Text("threadId"));
+        var task = ResolveThreadOwner(e.Params.Text("threadId"));
         if (task == null) return;
         task.Updated = DateTime.UtcNow;
         var p = e.Params;
@@ -730,7 +743,7 @@ public sealed partial class DeskController : IAsyncDisposable
     }
     private void Receive(ServerRequest request)
     {
-        var task = State.Tasks.FirstOrDefault(t => t.ThreadId == request.Params.Text("threadId"));
+        var task = ResolveThreadOwner(request.Params.Text("threadId"));
         if (task == null) { _ = Engine!.RejectUnsupportedAsync(request); return; }
         if (request.Method == "item/tool/call" && request.Params.Text("tool") is "hermes_command" or "hermes_memory" or "hermes_task" && task.ThreadLearningVersion >= 1 && task.Status == "실행 중" && request.Params.Text("turnId") == task.TurnId)
         { _ = AnswerLearningAsync(task, request); return; }

@@ -18,11 +18,14 @@ public partial class MainWindow : Window
     private readonly System.Windows.Threading.DispatcherTimer draftTimer = new() { Interval = TimeSpan.FromSeconds(15) };
     private string fileDirectory = "";
     private bool refreshing;
+    private bool selectingConversation;
+    private readonly Dictionary<(string ProjectId, bool Archived), string> lastChatByProject = [];
     private bool closing;
     private bool savedChanges;
     private bool connectingCompany;
     private ProjectEntry? CurrentProject => Projects.SelectedItem as ProjectEntry;
-    private WorkItem? CurrentTask => Tasks.SelectedItem as WorkItem;
+    private WorkItem? SelectedTask => Tasks.SelectedItem as WorkItem;
+    private WorkItem? CurrentTask => SelectedTask is { } task && task.ProjectId == CurrentProject?.Id ? task : null;
     private ServerRequest? CurrentApproval => (ApprovalList.SelectedItem as ApprovalDisplay)?.Request;
     private sealed record ApprovalDisplay(ServerRequest Request) { public override string ToString() => Request.Method.Replace("item/", "") + "\n" + Request.Params.Text("threadId")[..Math.Min(8, Request.Params.Text("threadId").Length)]; }
     public MainWindow(string data)
@@ -40,15 +43,22 @@ public partial class MainWindow : Window
         Refresh(); RefreshFiles(); Closing += Window_Closing;
         draftTimer.Tick += (_, _) => ProcessDrafts(); draftTimer.Start(); ProcessDrafts();
     }
-    private void Refresh()
+    private void Refresh() => RefreshForConversation(null);
+
+    private void RefreshForConversation(WorkItem? requestedTask)
     {
-        if (refreshing) return; refreshing = true;
+        if (refreshing || selectingConversation) return; refreshing = true;
         try
         {
-            var project = CurrentProject; var task = CurrentTask; var approval = CurrentApproval;
+            var project = CurrentProject; var task = requestedTask ?? CurrentTask; var approval = CurrentApproval;
             Projects.ItemsSource = desk.State.Projects.ToList(); Projects.SelectedItem = project ?? desk.State.Projects.FirstOrDefault();
             var projectTasks = desk.Search(Search.Text, SearchAll.IsChecked == true ? null : CurrentProject?.Id, ArchivedOnly.IsChecked == true);
-            Tasks.ItemsSource = projectTasks; Tasks.SelectedItem = projectTasks.Contains(task!) && task?.ProjectId == CurrentProject?.Id ? task : projectTasks.FirstOrDefault(t => t.ProjectId == CurrentProject?.Id);
+            var projectId = CurrentProject?.Id;
+            var remembered = projectId == null ? null : lastChatByProject.GetValueOrDefault((projectId, ArchivedOnly.IsChecked == true));
+            Tasks.ItemsSource = projectTasks;
+            Tasks.SelectedItem = projectTasks.Contains(task!) && task?.ProjectId == projectId ? task
+                : projectTasks.FirstOrDefault(t => t.ProjectId == projectId && t.Id == remembered)
+                ?? projectTasks.FirstOrDefault(t => t.ProjectId == projectId);
             ApprovalList.ItemsSource = desk.Approvals.Select(r => new ApprovalDisplay(r)).ToList();
             ApprovalList.SelectedItem = ApprovalList.Items.Cast<ApprovalDisplay>().FirstOrDefault(d => d.Request == approval) ?? ApprovalList.Items.Cast<ApprovalDisplay>().FirstOrDefault();
             Connection.Text = desk.AccountStatus;
@@ -73,8 +83,12 @@ public partial class MainWindow : Window
     }
     private void RenderTask()
     {
+        if (CurrentTask is { } selected && Search.Text.Length == 0)
+            lastChatByProject[(selected.ProjectId, selected.Archived)] = selected.Id;
         UpdateConversationTitle();
-        RootLabel.Text = CurrentProject?.Root ?? "폴더 등록은 Hermes 목록에만 저장됩니다.";
+        RootLabel.Text = CurrentProject?.Name ?? "";
+        RootLabel.ToolTip = CurrentProject?.Root;
+        RootLabel.Visibility = CurrentProject == null ? Visibility.Collapsed : Visibility.Visible;
         TaskStatus.Text = CurrentTask == null ? "" : CurrentTask.Status + "  /  " + CurrentTask.Updated.ToLocalTime().ToString("g");
         TaskDetails.Text = CurrentTask == null ? "선택한 작업 없음" : Review.Detail(desk.State, CurrentTask);
         Writable.IsEnabled = CurrentTask == null || !DeskController.IsRunning(CurrentTask);
@@ -156,12 +170,19 @@ public partial class MainWindow : Window
         var cli = (File.Exists(desk.State.CodexPath) ? desk.State.CodexPath : null) ?? AppServerClient.FindInstalledCodex() ?? throw new Hermes.Core.HermesException("공식 CLI 필요");
         new McpWindow(desk, project, cli) { Owner = this }.ShowDialog(); return Task.CompletedTask;
     });
-    private async void Fork_Click(object sender, RoutedEventArgs e) => await Guard(async () => { var task = await desk.ForkAsync(CurrentTask ?? throw new Hermes.Core.HermesException("시작된 작업을 선택하세요.")); Search.Clear(); Tasks.SelectedItem = task; RenderTask(); });
+    private async void Fork_Click(object sender, RoutedEventArgs e) => await Guard(async () =>
+    {
+        var source = CurrentTask ?? throw new Hermes.Core.HermesException("시작된 작업을 선택하세요.");
+        var fork = await desk.ForkAsync(source);
+        if (CurrentTask == source) SelectTask(fork);
+    });
     private async void AiReview_Click(object sender, RoutedEventArgs e) => await Guard(async () =>
     {
         var project = CurrentProject ?? throw new Hermes.Core.HermesException("Git 프로젝트를 선택하세요.");
         if (MessageBox.Show(this, "현재 Git 프로젝트의 커밋하지 않은 변경을 선택한 provider로 검토합니다. 모델 사용량이 발생할 수 있습니다. 읽기 전용 새 검토 작업을 시작할까요?", "AI 변경 검토", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
-        var task = await desk.StartReviewAsync(project, desk.DeploymentForChoice(Model.SelectedItem as string ?? "")); Search.Clear(); Tasks.SelectedItem = task; RenderTask();
+        var source = CurrentTask;
+        var task = await desk.StartReviewAsync(project, desk.DeploymentForChoice(Model.SelectedItem as string ?? ""));
+        if (CurrentProject?.Id == project.Id && (CurrentTask == source || CurrentTask == task)) SelectTask(task);
     });
     private void ImageAdd_Click(object sender, RoutedEventArgs e) => ChooseAttachments(true);
     private void FileAdd_Click(object sender, RoutedEventArgs e) => ChooseAttachments(false);
@@ -277,8 +298,19 @@ public partial class MainWindow : Window
         Footer.Text = "새 worktree 등록됨 · 원본 미커밋 변경은 복사하지 않음 · 자동 삭제 없음";
     });
     private void Project_Selected(object sender, SelectionChangedEventArgs e)
-    { if (refreshing || desk == null) return; fileDirectory = ""; FilePreview.Clear(); ChangedFiles.ItemsSource = null; Diff.Clear(); Refresh(); RefreshFiles(); }
-    private void Task_Selected(object sender, SelectionChangedEventArgs e) { if (!refreshing && desk != null) { if (CurrentTask != null && CurrentTask.ProjectId != CurrentProject?.Id) Projects.SelectedItem = desk.State.Projects.First(p => p.Id == CurrentTask.ProjectId); RenderTask(); ChangedFiles.ItemsSource = null; Diff.Clear(); ReviewStatus.Text = "작업이 바뀌었습니다. 변경 목록을 조회하세요."; StartButton.IsEnabled = CanSubmit(); } }
+    {
+        if (refreshing || selectingConversation || desk == null) return;
+        ResetProjectViews(); Refresh(); RefreshFiles();
+    }
+    private void ResetProjectViews()
+    { fileDirectory = ""; FilePreview.Clear(); ChangedFiles.ItemsSource = null; Diff.Clear(); }
+    private void Task_Selected(object sender, SelectionChangedEventArgs e)
+    {
+        if (refreshing || selectingConversation || desk == null) return;
+        if (SelectedTask is { } task && task.ProjectId != CurrentProject?.Id) { SelectTask(task, clearSearch: false); return; }
+        RenderTask(); ChangedFiles.ItemsSource = null; Diff.Clear();
+        ReviewStatus.Text = "작업이 바뀌었습니다. 변경 목록을 조회하세요."; StartButton.IsEnabled = CanSubmit();
+    }
     private void ChooseCli_Click(object sender, RoutedEventArgs e)
     { var dialog = new OpenFileDialog { Filter = "Codex executable|codex.exe", Title = "공식 codex.exe 선택" }; if (dialog.ShowDialog(this) == true) { desk.State.CodexPath = dialog.FileName; desk.Save(); Footer.Text = "CLI 경로 저장됨. 엔진 연결을 누르세요."; } }
     private async void Connect_Click(object sender, RoutedEventArgs e) => await Guard(ConnectSelectedEngineAsync);
@@ -313,6 +345,14 @@ public partial class MainWindow : Window
         }
         var prompt = Prompt.Text; var task = CurrentTask;
         if (task == null) { NewTask_Click(this, new RoutedEventArgs()); task = CurrentTask ?? throw new Hermes.Core.HermesException("프로젝트를 선택하세요."); }
+        var project = CurrentProject!;
+        var images = pendingImages.ToList();
+        var files = pendingFiles.ToList();
+        var skills = pendingSkills.ToList();
+        var writable = Writable.IsChecked == true;
+        var effort = Effort.SelectedIndex > 0 ? Effort.SelectedItem as string : null;
+        var requirementChange = RequirementMode.SelectedIndex switch
+        { 1 => RequirementChange.CancelPending, 2 => RequirementChange.ReplacePending, _ => RequirementChange.Append };
         if ((!desk.SubscriptionReady && (desk.CanConnectCompany || desk.State.Provider.UseHermesChatGpt)) || (!steering && desk.ChatGptPlanNeedsConnection))
         {
             connectingCompany = true; Refresh();
@@ -320,7 +360,7 @@ public partial class MainWindow : Window
             {
                 var configured = desk.State.CodexPath;
                 var exe = configured != null && File.Exists(configured) ? configured : AppServerClient.FindInstalledCodex() ?? throw new Hermes.Core.HermesException("동봉한 엔진을 찾지 못했습니다. 설치 폴더의 engine을 확인하세요.");
-                await desk.ConnectAsync(exe, CurrentProject!.Root);
+                await desk.ConnectAsync(exe, project.Root);
                 if (desk.State.Provider.UseHermesChatGpt && !desk.SubscriptionReady)
                     throw new Hermes.Core.HermesException("상단 ChatGPT 로그인에서 계정에 로그인하세요.");
             }
@@ -330,33 +370,38 @@ public partial class MainWindow : Window
             chosenModel = desk.Models.FirstOrDefault() ?? throw new Hermes.Core.HermesException("ChatGPT 계정에서 사용할 수 있는 모델이 없습니다.");
         if (task.Status is "실행 중" or "계속 실행 대기")
         {
-            var images = pendingImages.ToList();
-            var files = pendingFiles.ToList();
-            var skills = pendingSkills.ToList();
-            await desk.SteerAsync(task, prompt, RequirementMode.SelectedIndex switch { 1 => RequirementChange.CancelPending, 2 => RequirementChange.ReplacePending, _ => RequirementChange.Append }, images, files, skills);
+            await desk.SteerAsync(task, prompt, requirementChange, images, files, skills);
             if (images.Count + files.Count + skills.Count > 0 && CurrentTask == task)
-            {
-                pendingImages.RemoveAll(images.Contains);
-                pendingFiles.RemoveAll(files.Contains);
-                pendingSkills.RemoveAll(skills.Contains);
-                SkillHint.Text = pendingSkills.Count == 0 ? "" : string.Join(", ", pendingSkills.Select(skill => skill.Name));
-                RefreshAttachments();
                 Footer.Text = "첨부를 저장했습니다. 다음 실행 단계에서 전달합니다.";
-            }
-            RequirementMode.SelectedIndex = 0;
-            if (CurrentTask == task && Prompt.Text == prompt) Prompt.Clear();
-            else if (CurrentTask != task && desk.State.Desktop.Drafts.GetValueOrDefault(task.Id) == prompt) desk.State.Desktop.Drafts[task.Id] = "";
+            if (CurrentTask == task) RequirementMode.SelectedIndex = 0;
+            CompleteSubmittedDraft(task, prompt, images, files, skills);
             return;
         }
         SetInitialConversationTitle(task, prompt);
-        await desk.StartAsync(task, prompt, chosenModel, Writable.IsChecked == true, pendingImages.ToList(), skills: pendingSkills.ToList(), effort: Effort.SelectedIndex > 0 ? Effort.SelectedItem as string : null, files: pendingFiles.ToList(), continueUntilComplete: true, requirePlan: true);
-        if (CurrentTask == task && Prompt.Text == prompt) { Prompt.Clear(); ImageClear_Click(this, new RoutedEventArgs()); SkillClear_Click(this, new RoutedEventArgs()); }
-        else if (CurrentTask != task)
-        {
-            if (desk.State.Desktop.Drafts.GetValueOrDefault(task.Id) == prompt) desk.State.Desktop.Drafts[task.Id] = "";
-            imageDrafts.Remove(task.Id); fileDrafts.Remove(task.Id); skillDrafts.Remove(task.Id);
-        }
+        await desk.StartAsync(task, prompt, chosenModel, writable, images, skills: skills, effort: effort, files: files, continueUntilComplete: true, requirePlan: true);
+        CompleteSubmittedDraft(task, prompt, images, files, skills);
     });
+
+    private void CompleteSubmittedDraft(WorkItem owner, string text, List<ProjectImage> images, List<ProjectFileAttachment> files, List<ProjectSkill> skills)
+    {
+        if (CurrentTask == owner)
+        {
+            if (Prompt.Text == text) Prompt.Clear();
+            pendingImages.RemoveAll(images.Contains);
+            pendingFiles.RemoveAll(files.Contains);
+            pendingSkills.RemoveAll(skills.Contains);
+            RefreshAttachments();
+            SkillHint.Text = string.Join(", ", pendingSkills.Select(skill => skill.Name));
+        }
+        else
+        {
+            if (desk.State.Desktop.Drafts.GetValueOrDefault(owner.Id) == Safety.Redact(text))
+                desk.State.Desktop.Drafts[owner.Id] = "";
+            imageDrafts.GetValueOrDefault(owner.Id)?.RemoveAll(images.Contains);
+            fileDrafts.GetValueOrDefault(owner.Id)?.RemoveAll(files.Contains);
+            skillDrafts.GetValueOrDefault(owner.Id)?.RemoveAll(skills.Contains);
+        }
+    }
     private async void Stop_Click(object sender, RoutedEventArgs e) => await Guard(async () => { if (CurrentTask != null) await desk.StopAsync(CurrentTask); });
     private void RefreshFiles(bool clearPreview = true)
     {

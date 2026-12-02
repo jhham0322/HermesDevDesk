@@ -166,12 +166,25 @@ public partial class MainWindow
     }
     private void Back_Click(object sender, RoutedEventArgs e) => Navigate(-1);
     private void Forward_Click(object sender, RoutedEventArgs e) => Navigate(1);
-    private void SelectTask(WorkItem task)
+    private void SelectTask(WorkItem task, bool clearSearch = true)
     {
+        var project = desk.State.Projects.FirstOrDefault(p => p.Id == task.ProjectId);
+        if (project == null || !desk.State.Tasks.Contains(task) || selectingConversation) return;
+        var projectChanged = CurrentProject?.Id != project.Id;
         closedChats.Remove(task.Id);
-        ArchivedOnly.IsChecked = task.Archived; Search.Clear();
-        Projects.SelectedItem = desk.State.Projects.First(p => p.Id == task.ProjectId); Refresh(); Tasks.SelectedItem = task;
-        RenderTask(); RenderSidebar(); Prompt.Focus();
+        selectingConversation = true;
+        try
+        {
+            ArchivedOnly.IsChecked = task.Archived;
+            if (clearSearch) Search.Clear();
+            Projects.SelectedItem = project;
+            if (projectChanged) ResetProjectViews();
+            else { ChangedFiles.ItemsSource = null; Diff.Clear(); }
+        }
+        finally { selectingConversation = false; }
+        RefreshForConversation(task);
+        if (projectChanged) RefreshFiles();
+        Prompt.Focus();
     }
     private void RenderSidebar()
     {
@@ -213,7 +226,8 @@ public partial class MainWindow
         {
             var task = desk.State.Tasks.FirstOrDefault(t => t.Id == id); if (task == null || task.Archived) { openChats.Remove(id); continue; }
             var tab = new StackPanel { Orientation = Orientation.Horizontal };
-            var select = new Button { Content = (DeskController.IsRunning(task) ? "● " : "") + ShortTitle(task.Title), ToolTip = task.Title + " · " + task.Status, Background = task == CurrentTask ? Brush("Selected") : Brushes.Transparent };
+            var projectName = desk.State.Projects.FirstOrDefault(project => project.Id == task.ProjectId)?.Name ?? "";
+            var select = new Button { Content = (DeskController.IsRunning(task) ? "● " : "") + ShortTitle(task.Title), ToolTip = projectName + " / " + task.Title + " · " + task.Status, Background = task == CurrentTask ? Brush("Selected") : Brushes.Transparent };
             select.Click += (_, _) => SelectTask(task); tab.Children.Add(select);
             var close = new Button { Content = "×", ToolTip = "탭 닫기 · 작업은 계속 실행됩니다" };
             close.Click += (_, _) => { closedChats.Add(id); openChats.Remove(id); if (CurrentTask == task && openChats.LastOrDefault() is { } next) SelectTask(desk.State.Tasks.First(t => t.Id == next)); else if (CurrentTask == task) NewTask_Click(this, new RoutedEventArgs()); RenderChatTabs(); };
