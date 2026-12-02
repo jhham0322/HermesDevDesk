@@ -60,6 +60,45 @@ public partial class MainWindow
         ConversationScroll.ScrollToTop(); await Pump(); Wheel(120); await Pump();
         Check(renderedOffset == 0 && MessageStack.Children.Count == 40 && renderedEntries.Values.Select(e => e.ItemId).Distinct().Count() == 40, "oldest edge never repeats or duplicates");
         Check(task.Transcript.Count == 111 && desk.Store.Load().Tasks.Single(t => t.Id == task.Id).Transcript.Count == 111, "navigation does not change stored history");
+        var mixed = desk.NewTask(project, "Mixed request navigation");
+        for (var i = 0; i < 46; i++)
+        {
+            mixed.Transcript.Add(new("사용자", $"request #{i}", DateTime.UtcNow, $"request-{i}"));
+            mixed.Transcript.Add(new("에이전트", $"assistant-only-needle #{i}", DateTime.UtcNow, $"reply-{i}"));
+        }
+        desk.Save(); SelectTask(mixed); await Pump();
+        void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        void Filter(bool enabled)
+        {
+            UserRequestsOnlyFilter.IsChecked = enabled;
+            UserRequestsOnlyFilter.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        }
+        string? LastId() => renderedEntries[MessageStack.Children.Count - 1].ItemId;
+        Filter(true); await Pump();
+        Check(LastId() == "request-45" && AtConversationBottom && !NewerMessages.IsEnabled &&
+            renderedEntries.Values.All(entry => entry.Kind == "사용자"), "requests-only hides replies and opens on the newest user request");
+        Click(OlderMessages); await Pump();
+        Check(LastId() == "request-44" && AtConversationBottom && NewerMessages.IsEnabled &&
+            ConversationRange.Text == "요청 45 / 46", "previous request steps one request, not one page");
+        Click(NewerMessages); await Pump();
+        Check(LastId() == "request-45" && !NewerMessages.IsEnabled, "next request moves forward one and stops at the newest request");
+        for (var i = 0; i < 45; i++) Click(OlderMessages);
+        await Pump();
+        Check(LastId() == "request-0" && !OlderMessages.IsEnabled, "request navigation crosses page boundaries and stops at the oldest request");
+        Click(LatestMessages); await Pump();
+        Check(LastId() == "request-45" && AtConversationBottom, "latest request restores the end of the request list");
+        HistoryQuery.Text = "assistant-only-needle"; await Pump();
+        Check(MessageStack.Children.Count == 0 && !OlderMessages.IsEnabled && !NewerMessages.IsEnabled &&
+            ConversationRange.Text == "사용자 요청 없음", "requests-only search cannot surface an assistant reply");
+        HistoryQuery.Text = "request #12"; await Pump();
+        Check(MessageStack.Children.Count == 1 && LastId() == "request-12", "requests-only search still finds an older request");
+        HistoryQuery.Clear(); await Pump();
+        SelectTask(task); await Pump();
+        Check(LastId() == "history-110", "switching chat resets navigation to its own latest request");
+        SelectTask(mixed); await Pump();
+        Filter(false); await Pump();
+        Check(LastId() == "reply-45" && mixed.Transcript.Count == 92 &&
+            desk.Store.Load().Tasks.Single(item => item.Id == mixed.Id).Transcript.Count == 92, "normal view restores replies without changing saved chat");
         File.WriteAllLines(Path.Combine(data, "history-navigation-report.txt"), checks.Select(s => "PASS " + s));
     }
 }

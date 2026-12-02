@@ -31,7 +31,7 @@ public partial class MainWindow
 
     private void ConversationScroll_Changed(object sender, ScrollChangedEventArgs e)
     {
-        if (!ReferenceEquals(e.OriginalSource, ConversationScroll) || automaticHistoryPaging ||
+        if (userRequestsOnly || !ReferenceEquals(e.OriginalSource, ConversationScroll) || automaticHistoryPaging ||
             e.VerticalChange == 0 || e.ExtentHeightChange != 0 || e.ViewportHeightChange != 0) return;
         if (ConversationScroll.IsMouseOver && System.Windows.Input.Mouse.LeftButton == System.Windows.Input.MouseButtonState.Pressed)
         {
@@ -91,16 +91,40 @@ public partial class MainWindow
     private const int HistoryOverlap = 6;
     private bool automaticHistoryPaging;
     private string historyQuery = "";
+    private bool userRequestsOnly;
 
     private List<TranscriptEntry> ConversationEntries()
     {
         var entries = CurrentTask?.Transcript ?? [];
-        if (historyQuery.Length != 0)
-            return entries.Where(e => e.Text.Contains(historyQuery, StringComparison.OrdinalIgnoreCase)
+        if (userRequestsOnly || historyQuery.Length != 0)
+            return entries.Where(e => (!userRequestsOnly || e.Kind == "사용자") &&
+                (historyQuery.Length == 0 || e.Text.Contains(historyQuery, StringComparison.OrdinalIgnoreCase)
                 || e.Kind.Contains(historyQuery, StringComparison.OrdinalIgnoreCase)
-                || (e.Origin?.Contains(historyQuery, StringComparison.OrdinalIgnoreCase) ?? false)).ToList();
+                || (e.Origin?.Contains(historyQuery, StringComparison.OrdinalIgnoreCase) ?? false))).ToList();
         return desk.State.Desktop.ShowProgressSummaries && desk.State.Desktop.ShowHermesToolMessages && !entries.Any(IsLegacyOutputLimitNotice)
             ? entries : entries.Where(IsConversationEntryVisible).ToList();
+    }
+
+    private void UserRequestsOnly_Click(object sender, RoutedEventArgs e)
+    {
+        userRequestsOnly = UserRequestsOnlyFilter.IsChecked == true;
+        OlderMessages.Content = userRequestsOnly ? "이전 사용자 요청" : "이전 기록";
+        NewerMessages.Content = userRequestsOnly ? "다음 사용자 요청" : "다음 기록";
+        LatestMessages.Content = userRequestsOnly ? "최신 사용자 요청" : "최신 메시지";
+        ConversationLatest_Click(sender, e);
+    }
+
+    private void MoveUserRequest(int direction)
+    {
+        var count = ConversationEntries().Count;
+        var current = Math.Min(historyEnd ?? readingEnd ?? count, count);
+        var target = current + direction;
+        if (target < 1 || target > count) return;
+        readingEnd = null;
+        historyEnd = target;
+        conversationStamp = "";
+        RenderConversation();
+        ConversationScroll.ScrollToEnd();
     }
 
     private void HistoryQuery_Changed(object sender, TextChangedEventArgs e)
@@ -120,7 +144,7 @@ public partial class MainWindow
     private void Conversation_PreviewMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
     {
         var older = e.Delta > 0;
-        if (e.Delta == 0 || System.Windows.Input.Keyboard.Modifiers != System.Windows.Input.ModifierKeys.None) return;
+        if (userRequestsOnly || e.Delta == 0 || System.Windows.Input.Keyboard.Modifiers != System.Windows.Input.ModifierKeys.None) return;
         if (older ? ConversationScroll.VerticalOffset <= 2 : AtConversationBottom)
         {
             if (older ? !OlderMessages.IsEnabled : !NewerMessages.IsEnabled) return;
@@ -139,14 +163,14 @@ public partial class MainWindow
 
     private void QueueAutomaticHistoryPage(bool older)
     {
-        if (automaticHistoryPaging || (older ? !OlderMessages.IsEnabled : !NewerMessages.IsEnabled)) return;
+        if (userRequestsOnly || automaticHistoryPaging || (older ? !OlderMessages.IsEnabled : !NewerMessages.IsEnabled)) return;
         automaticHistoryPaging = true;
         var task = CurrentTask?.Id; var query = historyQuery; var start = renderedOffset;
         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () =>
         {
             try
             {
-                if (task != CurrentTask?.Id || query != historyQuery || start != renderedOffset) return;
+                if (userRequestsOnly || task != CurrentTask?.Id || query != historyQuery || start != renderedOffset) return;
                 var count = ConversationEntries().Count;
                 var end = Math.Min(count, start + MessageStack.Children.Count);
                 if (older ? start == 0 : end >= count) return;
@@ -170,7 +194,7 @@ public partial class MainWindow
                 Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () =>
                 {
                     automaticHistoryPaging = false;
-                    if (historyEnd == null && AtConversationBottom)
+                    if (!userRequestsOnly && historyEnd == null && AtConversationBottom)
                     { readingEnd = null; RenderConversation(); }
                 });
             }
@@ -179,6 +203,7 @@ public partial class MainWindow
 
     private void ConversationOlder_Click(object sender, RoutedEventArgs e)
     {
+        if (userRequestsOnly) { MoveUserRequest(-1); return; }
         historyEnd = Math.Max(ConversationPageSize, (historyEnd ?? readingEnd ?? ConversationEntries().Count) - ConversationPageSize);
         conversationStamp = ""; RenderConversation(); ConversationScroll.ScrollToTop();
     }
@@ -187,6 +212,7 @@ public partial class MainWindow
     private void ConversationNewer_Click(object sender, RoutedEventArgs e)
     {
         var count = ConversationEntries().Count;
+        if (userRequestsOnly) { MoveUserRequest(1); return; }
         var next = (historyEnd ?? readingEnd ?? count) + ConversationPageSize;
         readingEnd = null;
         historyEnd = next >= count ? null : next;
@@ -230,10 +256,12 @@ public partial class MainWindow
         if (stamp == conversationStamp) return;
         conversationStamp = stamp;
 
-        OlderMessages.IsEnabled = offset > 0;
+        OlderMessages.IsEnabled = userRequestsOnly ? end > 1 : offset > 0;
         NewerMessages.IsEnabled = end < entries.Count;
-        ConversationRange.Text = entries.Count == 0 ? (historyQuery.Length == 0 ? "" : "검색 결과 없음")
-            : (historyQuery.Length == 0 ? "" : "검색 결과 ") + $"{offset + 1}–{end} / {entries.Count}";
+        ConversationRange.Text = userRequestsOnly
+            ? (entries.Count == 0 ? "사용자 요청 없음" : $"요청 {end} / {entries.Count}")
+            : entries.Count == 0 ? (historyQuery.Length == 0 ? "" : "검색 결과 없음")
+                : (historyQuery.Length == 0 ? "" : "검색 결과 ") + $"{offset + 1}–{end} / {entries.Count}";
         // Slide the bounded window without rebuilding retained messages.
         if (renderedConversation == CurrentTask?.Id && offset > renderedOffset && offset - renderedOffset <= MessageStack.Children.Count)
         {
@@ -245,7 +273,7 @@ public partial class MainWindow
         }
         if (renderedConversation != CurrentTask?.Id || renderedOffset != offset || MessageStack.Children.Count > entries.Count)
         { MessageStack.Children.Clear(); renderedEntries.Clear(); renderedConversation = CurrentTask?.Id; renderedOffset = offset; }
-        Welcome.Visibility = entries.Count == 0 && historyQuery.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        Welcome.Visibility = !userRequestsOnly && entries.Count == 0 && historyQuery.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         var index = 0;
         foreach (var entry in entries.Skip(offset).Take(end - offset))
         {
