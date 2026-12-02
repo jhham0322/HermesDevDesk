@@ -21,6 +21,12 @@ public partial class MainWindow
             {
                 var task = desk.NewTask(project, "initial"); SetInitialConversationTitle(task, title); desk.Save(); SelectTask(task);
                 await Dispatcher.InvokeAsync(() => { }); UpdateLayout();
+                var expandAt = TitleExpand.TranslatePoint(new Point(), TitleActions);
+                var copyAt = TitleCopy.TranslatePoint(new Point(), TitleActions);
+                Check(TitleExpand.IsVisible && TitleCopy.IsVisible && Math.Abs(expandAt.Y - copyAt.Y) <= 1 &&
+                    copyAt.X >= expandAt.X + TitleExpand.ActualWidth &&
+                    copyAt.X + TitleCopy.ActualWidth <= TitleActions.ActualWidth + 1,
+                    "title expand and copy remain visible in one row at minimum window width: " + checks.Count);
                 Check(TaskTitle.Text == ShortTitle(title) && TaskTitle.Text != title && task.Title == title, "compact title rendered and full title retained: " + checks.Count);
                 Check(TaskTitle.TextWrapping == TextWrapping.NoWrap && TaskTitle.ActualWidth <= TitleScroll.ActualWidth + 1, "narrow window constrains preview within available width: " + checks.Count);
                 for (var i = 0; i < 3; i++)

@@ -28,13 +28,23 @@ public partial class MainWindow
         var task = desk.NewTask(project, "Work history navigation fixture");
         for (var i = 0; i < 111; i++)
             task.Transcript.Add(new TranscriptEntry("사용자", i == 12 ? "오래된 검색 전용 문구" : $"record #{i}", DateTime.UtcNow, $"history-{i}"));
-        desk.Save(); SelectTask(task); await Pump();
+        desk.Save(); SelectTask(task); Width = MinWidth; Height = Math.Max(MinHeight, 750); await Pump();
+        var composer = (FrameworkElement)HistorySearchBar.Parent;
+        var searchAt = HistorySearchBar.TranslatePoint(new Point(), composer);
+        var promptAt = Prompt.TranslatePoint(new Point(), composer);
+        var boxAt = HistoryQuery.TranslatePoint(new Point(), HistorySearchBar);
+        var clearAt = HistoryClear.TranslatePoint(new Point(), HistorySearchBar);
+        Check(HistoryQuery.IsVisible && HistoryClear.IsVisible && Math.Abs(searchAt.X + HistorySearchBar.ActualWidth - composer.ActualWidth) <= 2 &&
+            searchAt.Y + HistorySearchBar.ActualHeight <= promptAt.Y + 1 &&
+            clearAt.X >= boxAt.X + HistoryQuery.ActualWidth - 1 &&
+            clearAt.X + HistoryClear.ActualWidth <= HistorySearchBar.ActualWidth + 1,
+            "history search and clear stay in one right-aligned row above the composer at minimum window width");
         Check(renderedOffset == 71 && MessageStack.Children.Count == 40, "opened latest bounded page");
         HistoryQuery.Text = "검색 전용"; await Pump();
         Check(MessageStack.Children.Count == 1 && renderedEntries[0].ItemId == "history-12" && ConversationRange.Text.StartsWith("검색 결과 "), "searched past the initially loaded page");
         HistoryQuery.Text = "NONEXISTENT_MATCH"; await Pump();
         Check(MessageStack.Children.Count == 0 && ConversationRange.Text == "검색 결과 없음", "empty results have explicit status");
-        HistoryQuery.Clear(); await Pump();
+        HistoryClear.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Pump();
         Check(renderedOffset == 71 && AtConversationBottom, "clearing search restores latest view");
         ConversationScroll.ScrollToTop(); await Pump();
         Wheel(120); Wheel(120); await Pump();
