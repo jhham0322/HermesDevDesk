@@ -604,7 +604,7 @@ public sealed partial class DeskController : IAsyncDisposable
             if (owner != null) return null;
             owner = candidate;
         }
-        return owner != null && State.Projects.Any(p => p.Id == owner.ProjectId) ? owner : null;
+        return owner;
     }
     internal void Handle(ServerEvent e)
     {
