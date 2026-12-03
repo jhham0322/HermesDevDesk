@@ -9,9 +9,9 @@ Hermes DevDesk는 Windows에서 프로젝트와 AI 작업 대화를 관리하는
 | Hermes DevDesk | **0.8.78** | [Windows x64 설치 파일](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.78/HermesDevDesk-0.8.78-win-x64-Setup.exe) · [릴리스 정보](https://github.com/jhham0322/HermesDevDesk/releases/tag/v0.8.78) |
 | 푸셔 (Pusher) | **1.2.8** | [SelectiveGitPush-1.2.8-win-x64-Setup.exe](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/SelectiveGitPush-1.2.8-win-x64-Setup.exe) |
 | SSO 요청 비교기 | **1.0.0** | [Windows 설치 파일](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/downloads/SsoRequestCheck-1.0.0-Windows-Setup.exe) |
-| API 테스트 데스크 | **1.0.4** | [ApiTestDesk-1.0.4-win-x64-Setup.exe](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/downloads/ApiTestDesk-1.0.4-win-x64-Setup.exe) |
+| API 테스트 데스크 | **1.0.5** | [ApiTestDesk-1.0.5-win-x64-Setup.exe](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/downloads/ApiTestDesk-1.0.5-win-x64-Setup.exe) |
 
 - **Hermes DevDesk 0.8.78:** 답변이 들어올 때 불필요한 화면 갱신을 줄였고, 긴 채팅 기록 저장을 개선했습니다.
 - **푸셔 1.2.8:** 첨부 목록의 파일을 우클릭해 ‘원격 버전으로 교체(Restore)’를 선택하세요. 내 파일과 서버 파일을 나란히 보며 필요한 변경을 반영할 수 있고, 수정 전 파일이 있다면 세 버전을 비교할 수 있습니다. 저장하면 기존 내 파일을 백업한 뒤 로컬 파일 하나만 바꿉니다. 자동 커밋·푸시는 없습니다.
 - **SSO 요청 비교기 1.0.0:** 정상 API와 문제 요청의 쿠키·Authorization 유무를 비교하는 별도 도구입니다. 토큰 값을 표시하거나 저장하지 않으며, 앱 안에 Tomcat 확인 가이드가 있습니다. 서명되지 않은 설치본이므로 회사 PC에서는 사내 설치 정책을 먼저 확인하세요.
-- **API 테스트 데스크 1.0.4:** Base URL 연결 상태 표시, OpenAPI·Swagger 문서 열기, JSON·TXT·Markdown·DOCX의 스펙 불러오기와 회사 AI 스펙 초안을 지원합니다. 실제 요청은 주소와 내용을 확인하고 검사 버튼을 눌렀을 때 한 번만 전송됩니다. Windows x64의 서명되지 않은 별도 설치본입니다.
+- **API 테스트 데스크 1.0.5:** 회사 AI 인증 키를 현재 Windows 계정에 암호화해 저장합니다. Base URL 연결 상태 표시, OpenAPI·Swagger 문서 열기, JSON·TXT·Markdown·DOCX의 스펙 불러오기와 회사 AI 스펙 초안을 지원합니다. 실제 요청은 주소와 내용을 확인하고 검사 버튼을 눌렀을 때 한 번만 전송됩니다. Windows x64의 서명되지 않은 별도 설치본입니다.
