@@ -1,6 +1,8 @@
 # Hermes DevDesk 0.8.79
 
-**[Hermes DevDesk 0.8.79 Windows 설치 파일](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.79/HermesDevDesk-0.8.79-win-x64-Setup.exe)** · 채팅 입력창 접기/펼치기 추가.
+## [⬇ 최신 Windows 설치본 다운로드 · v0.8.79 (64비트)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.79/HermesDevDesk-0.8.79-win-x64-Setup.exe)
+
+채팅 입력창 접기·펼치기 추가 · [최신 릴리스와 변경 사항](https://github.com/jhham0322/HermesDevDesk/releases/latest)
 
 **푸셔(Pusher) 1.2.10 · Windows 64비트** — 선택한 파일만 푸시하거나 원격 브랜치에서 삭제할 수 있습니다. 원격 삭제는 PC 파일과 과거 커밋을 변경하지 않습니다. [설치 파일 다운로드](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/SelectiveGitPush-1.2.10-win-x64-Setup.exe)
 
@@ -58,14 +60,14 @@
 
 **[이전 버전 AI 챗봇 v1.0.0 소스 ZIP](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.47/ai-chatbot-1.0.0-source.zip)**
 
-[Windows 64비트 설치 파일 (v0.8.72)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.72/HermesDevDesk-0.8.72-win-x64-Setup.exe) · [포터블 ZIP (v0.8.72)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.72/HermesDevDesk-0.8.72-win-x64-Portable.zip) · [최신 릴리스](https://github.com/jhham0322/HermesDevDesk/releases/latest)
+[이전 버전 v0.8.72 설치 파일](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.72/HermesDevDesk-0.8.72-win-x64-Setup.exe) · [포터블 ZIP (v0.8.72)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.72/HermesDevDesk-0.8.72-win-x64-Portable.zip) · [최신 릴리스](https://github.com/jhham0322/HermesDevDesk/releases/latest)
 
 작업 결과 전체를 저장합니다. 응답 스트림이 불완전하게 종료되면 해당 결과를 완료로 기록하지 않습니다.
 
 
 # Hermes DevDesk 0.8.44 — length responses and daily-token recovery
 
-[Windows 64비트 설치파일 다운로드 (0.8.44)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.44/HermesDevDesk-0.8.44-win-x64-Setup.exe) · [포터블 ZIP](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.44/HermesDevDesk-0.8.44-win-x64-Portable.zip) · [최신 릴리스](https://github.com/jhham0322/HermesDevDesk/releases/latest)
+[이전 버전 v0.8.44 설치 파일](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.44/HermesDevDesk-0.8.44-win-x64-Setup.exe) · [포터블 ZIP](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.44/HermesDevDesk-0.8.44-win-x64-Portable.zip) · [최신 릴리스](https://github.com/jhham0322/HermesDevDesk/releases/latest)
 
 - Chat Completions `finish_reason=length` with no answer is now a valid incomplete response, not a generic server-format failure. It is not a daily-token quota or success. Truncated tool calls are not executable output; private reasoning stays private.
 - Explicit daily-token exhaustion schedules the existing checkpoint for the next daily reset at 09:10 Korea time. The app must be open with an eligible saved model connection; an overdue reservation is checked after reconnect. No machine wake or guaranteed provider reset is claimed.
@@ -125,7 +127,7 @@
 - 요청 헤더·첫 유효 출력·전체 시간, 도구 대기/처리와 자동 대기를 본문 없는 수치로 기록합니다. 로컬 heartbeat는 새 진전으로 취급하지 않습니다. 회사 모델의 실측 성능 향상은 주장하지 않습니다.
 
 
-## [⬇ Windows 설치 파일 바로 다운로드](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.44/HermesDevDesk-0.8.44-win-x64-Setup.exe)
+## [이전 버전 v0.8.44 설치 파일](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.44/HermesDevDesk-0.8.44-win-x64-Setup.exe)
 
 Windows 64비트용 설치 프로그램입니다. 위 링크를 누르면 설치 파일 다운로드가 시작됩니다.
 
@@ -195,7 +197,7 @@ Hermes는 추가 OS 샌드박스를 적용하지 않습니다. AI 작업, 자동
 
 로컬 검증은 합성 토큰과 로컬 서버만 사용했습니다. 공식 엔진으로 동일 채팅에서 A → B → A의 서버·모델·인증 전환을 확인했습니다. 5,001개 메시지의 WPF 검사에서 화면 컨트롤은 40개, 추가 렌더링은 약 7ms였습니다(이 PC의 측정값).
 
-[Windows 설치 파일 다운로드](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.44/HermesDevDesk-0.8.44-win-x64-Setup.exe) · [Portable ZIP](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.44/HermesDevDesk-0.8.44-win-x64-Portable.zip) · [최신 릴리스](https://github.com/jhham0322/HermesDevDesk/releases/latest)
+[이전 버전 v0.8.44 설치 파일](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.44/HermesDevDesk-0.8.44-win-x64-Setup.exe) · [Portable ZIP](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.44/HermesDevDesk-0.8.44-win-x64-Portable.zip) · [최신 릴리스](https://github.com/jhham0322/HermesDevDesk/releases/latest)
 
 0.8.18은 Chat API의 답변 조각을 즉시 전달합니다. 이전 구현은 Chat 요청을 비스트리밍으로 보내고 응답 전체를 기다리다가 4분 제한으로 실패할 수 있었습니다. 서버의 일시적인 지연이나 대기열도 시간 초과 원인이 될 수 있으므로 외부 장애로 단정하지 않습니다. 실행 요청은 `messages`의 텍스트를 문자열로 전달하고 `max_tokens`를 사용하며 불필요한 `parallel_tool_calls`를 보내지 않습니다. 실제 에이전트·도구 호출·후속 답변까지 스트리밍으로 검증합니다.
 
