@@ -354,7 +354,7 @@ public partial class MainWindow : Window
         var skills = pendingSkills.ToList();
         var writable = Writable.IsChecked == true;
         var effort = Effort.SelectedIndex > 0 ? Effort.SelectedItem as string : null;
-        var requirementChange = RequirementMode.SelectedIndex switch
+        var requirementChange = (composerCollapsed ? 0 : RequirementMode.SelectedIndex) switch
         { 1 => RequirementChange.CancelPending, 2 => RequirementChange.ReplacePending, _ => RequirementChange.Append };
         if ((!desk.SubscriptionReady && (desk.CanConnectCompany || desk.State.Provider.UseHermesChatGpt)) || (!steering && desk.ChatGptPlanNeedsConnection))
         {

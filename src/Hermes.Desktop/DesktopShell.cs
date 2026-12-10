@@ -131,6 +131,7 @@ public partial class MainWindow
         browserEnable.IsChecked = CurrentProject?.BrowserEnabled == true;
         computerEnable.IsChecked = CurrentProject?.ComputerEnabled == true;
         StopButton.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+        CompactRunningStatus.Visibility = composerCollapsed && running ? Visibility.Visible : Visibility.Collapsed;
         StartButton.ToolTip = CurrentTask?.Status == "실행 중" ? "실행 중 추가 지시 보내기" : "전송 · Enter";
         var approvals = desk.Approvals.Count(a => a.Params.Text("threadId") == CurrentTask?.ThreadId);
         ApprovalBadge.Visibility = approvals > 0 ? Visibility.Visible : Visibility.Collapsed;
