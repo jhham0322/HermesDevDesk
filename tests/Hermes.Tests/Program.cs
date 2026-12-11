@@ -3,6 +3,15 @@ using System.Diagnostics;
 using System.Text.Json;
 using Hermes.Core;
 
+if (args.Length == 2 && args[0] == "--git-branch-files")
+{
+    await GitBranchFileTests.Run(Path.GetFullPath(args[1]), (condition, message) =>
+    {
+        if (!condition) throw new InvalidOperationException(message);
+        Console.WriteLine("PASS: " + message);
+    });
+    return;
+}
 if (args.Contains("--mcp-local-stdio"))
 {
     await new ProjectMcpServer(args[Array.IndexOf(args, "--root") + 1], args.Contains("--allow-write")).RunAsync(); return;
@@ -303,6 +312,7 @@ await AnthropicTests.Run(baseDir, Assert);
 await SimpleGatewayTests.Run(baseDir, Assert);
 await DesktopFeatureTests.Run(baseDir, Assert);
 await ChatGitTests.Run(Path.Combine(baseDir, "chat-git"), Assert);
+await GitBranchFileTests.Run(Path.Combine(baseDir, "git-branch-files"), Assert);
 ComputerFeatureTests.Run(Assert);
 OfficeAddinTests.Run(Assert);
 Console.WriteLine($"PASS {count} total checks including synthetic company server/security/usage. No real company endpoint or key used.");

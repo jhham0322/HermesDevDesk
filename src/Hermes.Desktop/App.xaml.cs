@@ -44,6 +44,8 @@ public partial class App : Application
             { window.Show(); window.Dispatcher.BeginInvoke(async () => { try { await window.RunToolCardVisibilityChecks(data, e.Args.Contains("--tool-card-restart-smoke")); await window.ShutdownController(); Shutdown(0); } catch (Exception ex) { File.WriteAllText(Path.Combine(data, "tool-card-error.txt"), ex.ToString()); await window.ShutdownController(); Shutdown(1); } }); }
             else if (e.Args.Contains("--project-chat-isolation-smoke"))
             { window.Show(); window.Dispatcher.BeginInvoke(async () => { try { await window.RunProjectChatIsolationChecks(data); await window.ShutdownController(); Shutdown(0); } catch (Exception ex) { File.WriteAllText(Path.Combine(data, "project-chat-isolation-error.txt"), ex.ToString()); await window.ShutdownController(); Shutdown(1); } }); }
+            else if (e.Args.Contains("--git-branch-files-smoke"))
+            { window.Show(); window.Dispatcher.BeginInvoke(async () => { try { await GitBranchFilesWindow.RunUiChecks(window, data); await window.ShutdownController(); Shutdown(0); } catch (Exception ex) { File.WriteAllText(Path.Combine(data, "git-branch-files-ui-error.txt"), ex.ToString()); await window.ShutdownController(); Shutdown(1); } }); }
             else if (e.Args.Contains("--history-navigation-smoke"))
             { window.Show(); window.Dispatcher.BeginInvoke(async () => { try { await window.RunHistoryNavigationChecks(data); await window.ShutdownController(); Shutdown(0); } catch (Exception ex) { File.WriteAllText(Path.Combine(data, "history-navigation-error.txt"), ex.ToString()); await window.ShutdownController(); Shutdown(1); } }); }
             else if (e.Args.Contains("--conversation-title-smoke"))
