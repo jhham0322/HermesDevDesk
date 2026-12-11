@@ -1,6 +1,6 @@
 # Hermes DevDesk
 
-**[⬇ Hermes DevDesk 최신 설치본 v0.8.79 다운로드 (Windows x64)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.79/HermesDevDesk-0.8.79-win-x64-Setup.exe)**
+**[⬇ Hermes DevDesk 최신 설치본 v0.8.80 다운로드 (Windows x64)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.80/HermesDevDesk-0.8.80-win-x64-Setup.exe)**
 
 Hermes DevDesk는 Windows에서 프로젝트와 AI 작업 대화를 관리하는 도구입니다. 푸셔(Pusher)는 선택한 파일만 지정한 Git 브랜치로 보내는 별도 도구입니다.
 
@@ -8,11 +8,12 @@ Hermes DevDesk는 Windows에서 프로젝트와 AI 작업 대화를 관리하는
 
 | 프로그램 | 최신 버전 | 다운로드 |
 | --- | --- | --- |
-| Hermes DevDesk | **0.8.79** | [Windows x64 설치 파일](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.79/HermesDevDesk-0.8.79-win-x64-Setup.exe) · [릴리스 정보](https://github.com/jhham0322/HermesDevDesk/releases/tag/v0.8.79) |
+| Hermes DevDesk | **0.8.80** | [Windows x64 설치 파일](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.80/HermesDevDesk-0.8.80-win-x64-Setup.exe) · [릴리스 정보](https://github.com/jhham0322/HermesDevDesk/releases/tag/v0.8.80) |
 | 푸셔 (Pusher) | **1.2.12** | [SelectiveGitPush-1.2.12-win-x64-Setup.exe](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/SelectiveGitPush-1.2.12-win-x64-Setup.exe) · [이전 1.2.10](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/SelectiveGitPush-1.2.10-win-x64-Setup.exe) · [이전 1.2.8](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/SelectiveGitPush-1.2.8-win-x64-Setup.exe) |
 | SSO 요청 비교기 | **1.0.0** | [Windows 설치 파일](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/downloads/SsoRequestCheck-1.0.0-Windows-Setup.exe) |
 | API 테스트 데스크 | **1.0.5** | [ApiTestDesk-1.0.5-win-x64-Setup.exe](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/downloads/ApiTestDesk-1.0.5-win-x64-Setup.exe) |
 
+- **Hermes DevDesk 0.8.80:** 파일 목록에서 원격 브랜치의 파일 하나를 제거하거나 이전 버전으로 복원할 수 있습니다. 로컬 파일과 기존 이력은 그대로입니다.
 - **Hermes DevDesk 0.8.79:** 가운데 채팅의 입력창을 접으면 입력창과 전송만 남고, 작업 중에는 실행 상태가 표시됩니다. 펼치면 기존 옵션이 돌아옵니다.
 - **Hermes DevDesk 0.8.78:** 답변이 들어올 때 불필요한 화면 갱신을 줄였고, 긴 채팅 기록 저장을 개선했습니다.
 - **푸셔 1.2.12:** 파일 목록에 경로 텍스트를 드래그하거나 Ctrl+V로 붙여넣을 수 있습니다. 한 줄에 한 경로를 넣고, 추가하지 못한 파일은 이름과 이유를 확인하세요. ‘다른 이름으로 저장’은 설정과 파일 목록을 별도 프로젝트에 복사하며 원본과 인증 키·푸시 로그는 건드리지 않습니다.

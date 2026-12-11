@@ -1,8 +1,8 @@
-# Hermes DevDesk 0.8.79
+# Hermes DevDesk 0.8.80
 
-## [⬇ 최신 Windows 설치본 다운로드 · v0.8.79 (64비트)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.79/HermesDevDesk-0.8.79-win-x64-Setup.exe)
+## [⬇ 최신 Windows 설치본 다운로드 · v0.8.80 (64비트)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.80/HermesDevDesk-0.8.80-win-x64-Setup.exe)
 
-채팅 입력창 접기·펼치기 추가 · [최신 릴리스와 변경 사항](https://github.com/jhham0322/HermesDevDesk/releases/latest)
+원격 브랜치 파일 제거·이전 버전 복원 추가 · [최신 릴리스와 변경 사항](https://github.com/jhham0322/HermesDevDesk/releases/latest)
 
 **푸셔(Pusher) 1.2.10 · Windows 64비트** — 선택한 파일만 푸시하거나 원격 브랜치에서 삭제할 수 있습니다. 원격 삭제는 PC 파일과 과거 커밋을 변경하지 않습니다. [설치 파일 다운로드](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/SelectiveGitPush-1.2.10-win-x64-Setup.exe)
 
