@@ -405,7 +405,8 @@ public partial class MainWindow : Window
             {
                 var configured = desk.State.CodexPath;
                 var exe = configured != null && File.Exists(configured) ? configured : AppServerClient.FindInstalledCodex() ?? throw new Hermes.Core.HermesException("동봉한 엔진을 찾지 못했습니다. 설치 폴더의 engine을 확인하세요.");
-                await desk.ConnectAsync(exe, project.Root);
+                if (desk.ActiveModelConnection?.LocalLauncher != null) Footer.Text = "선택한 로컬 모델의 Ollama 준비 상태를 확인하는 중입니다…";
+                await desk.ConnectAsync(exe, project.Root, prepareLocalModel: !steering);
                 if (desk.State.Provider.UseHermesChatGpt && !desk.SubscriptionReady)
                     throw new Hermes.Core.HermesException("상단 ChatGPT 로그인에서 계정에 로그인하세요.");
             }
@@ -428,7 +429,10 @@ public partial class MainWindow : Window
             return;
         }
         SetInitialConversationTitle(task, prompt);
-        await desk.StartAsync(task, prompt, chosenModel, writable, images, skills: skills, effort: effort, files: files, continueUntilComplete: usePlan, requirePlan: usePlan);
+        var waitingForLocal = desk.ActiveModelConnection?.LocalLauncher != null;
+        if (waitingForLocal) { connectingCompany = true; Refresh(); Footer.Text = "선택한 로컬 모델의 Ollama 준비 상태를 확인하는 중입니다…"; }
+        try { await desk.StartAsync(task, prompt, chosenModel, writable, images, skills: skills, effort: effort, files: files, continueUntilComplete: usePlan, requirePlan: usePlan); }
+        finally { if (waitingForLocal) { connectingCompany = false; Refresh(); } }
         CompleteSubmittedDraft(task, prompt, images, files, skills);
     });
 

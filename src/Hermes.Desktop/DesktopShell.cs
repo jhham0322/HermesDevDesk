@@ -149,6 +149,12 @@ public partial class MainWindow
         if (desk == null || StartButton == null) return;
         StartButton.IsEnabled = CanSubmit();
         UpdateSendToolTip();
+        if (!refreshing && !switchingDraft && !connectingCompany && CurrentTask is { } task && !DeskController.IsRunning(task) && Model.SelectedItem is string choice)
+        {
+            var connection = desk.FindRegisteredModelChoice(choice) ?? (desk.State.Provider.Mode == ConnectionMode.CompanyApi ? desk.FindModelChoice(choice) : null);
+            var preferred = connection?.LocalLauncher != null ? connection.Id : null;
+            if (task.PreferredLocalConnectionId != preferred) { task.PreferredLocalConnectionId = preferred; desk.Save(); }
+        }
     }
     private string? effortModelChoice;
     private void UpdateEffortChoices()
@@ -191,8 +197,13 @@ public partial class MainWindow
         if (id != null && skillDrafts.TryGetValue(id, out var skills)) pendingSkills.AddRange(skills);
         RefreshAttachments(); SkillHint.Text = string.Join(", ", pendingSkills.Select(s => s.Name));
         var selectedModel = id != null && modelDrafts.TryGetValue(id, out var savedModel) ? savedModel : CurrentTask is { } task ? desk.ModelChoice(task.ModelConnectionId, task.Model) : null;
+        if (CurrentTask?.PreferredLocalConnectionId is { } preferredLocal &&
+            desk.State.ModelConnections.FirstOrDefault(c => c.Id == preferredLocal) is { LocalLauncher: not null } optedIn)
+            selectedModel = Model.Items.Contains(desk.RegisteredModelChoice(optedIn))
+                ? desk.RegisteredModelChoice(optedIn) : desk.ModelChoice(optedIn.Id, optedIn.Settings.Deployment);
+        switchingDraft = true;
         if (selectedModel != null && Model.Items.Contains(selectedModel)) Model.SelectedItem = selectedModel;
-        draftTaskId = id; switchingDraft = true;
+        draftTaskId = id;
         Prompt.Text = id != null && desk.State.Desktop.Drafts.TryGetValue(id, out var text) ? text : "";
         switchingDraft = false;
         if (id != null && !navigating && (navigationIndex < 0 || navigation[navigationIndex] != id))

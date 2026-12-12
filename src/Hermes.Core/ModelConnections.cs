@@ -7,6 +7,8 @@ public sealed class ModelConnection
     public ProviderSettings Settings { get; set; } = new();
     public string Alias { get; set; } = "";
     public DateTimeOffset? QuotaExhaustedUntil { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public OllamaLaunchProfile? LocalLauncher { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
     public string Label => string.IsNullOrWhiteSpace(Alias) ? Settings.Deployment : Alias;
     public override string ToString() => Label + " · " + Settings.Deployment + " · " + Settings.Endpoint;
@@ -66,7 +68,7 @@ public sealed partial class DeskController
         : State.Provider.Mode != ConnectionMode.CompanyApi
         ? choice : FindModelChoice(choice)?.Settings.Deployment ?? choice);
 
-    public ModelConnection SaveModelConnection(ProviderSettings settings, string? token, string? replaceId = null, string? alias = null)
+    public ModelConnection SaveModelConnection(ProviderSettings settings, string? token, string? replaceId = null, string? alias = null, OllamaLaunchProfile? launcher = null, bool changeLauncher = false)
     {
         if (connecting || State.Tasks.Any(IsRunning)) throw new HermesException("실행 중인 작업을 마친 뒤 모델을 수정하세요.");
         settings.NormalizeInferenceEndpoint(); settings.Validate();
@@ -74,6 +76,11 @@ public sealed partial class DeskController
         alias = (alias ?? existing?.Alias ?? "").Trim();
         if (alias.Length > 100 || alias.Any(char.IsControl) || Safety.Redact(alias) != alias)
             throw new HermesException("별칭은 제어 문자나 토큰을 제외한 100자 이하로 입력하세요.");
+        if (launcher != null && !changeLauncher) throw new InvalidOperationException("Explicit local launcher opt-in is required.");
+        var preservedLauncher = !changeLauncher && existing?.LocalLauncher != null &&
+            existing.Settings.Endpoint == settings.Endpoint && existing.Settings.Deployment == settings.Deployment &&
+            existing.Settings.Authentication == settings.Authentication && existing.Settings.Protocol == settings.Protocol ? existing.LocalLauncher : null;
+        if (launcher != null || preservedLauncher != null) LocalModelStartup.Validate(settings);
         var connection = existing ?? new ModelConnection();
         var keys = ConnectionKey(connection);
         token = string.IsNullOrWhiteSpace(token) ? keys.HasKey ? keys.ReadOwnKey() : null : token.Trim();
@@ -84,6 +91,7 @@ public sealed partial class DeskController
             existing.Settings.Deployment != settings.Deployment || (keys.HasKey ? keys.ReadOwnKey() : null) != token;
         Configure(settings, token, settings.Authentication == ProviderAuth.None);
         connection.Alias = alias;
+        connection.LocalLauncher = changeLauncher ? launcher : preservedLauncher;
         if (clearQuota) connection.QuotaExhaustedUntil = null;
         State.ActiveModelConnectionId = connection.Id;
         State.ModelSelectedByQuota = false;
@@ -95,7 +103,7 @@ public sealed partial class DeskController
         Save(); return connection;
     }
     internal ModelConnection? FirstAvailableConnection(DateTimeOffset now) =>
-        State.ModelConnections.FirstOrDefault(c => c.Settings.Mode == ConnectionMode.CompanyApi &&
+        State.ModelConnections.FirstOrDefault(c => c.LocalLauncher == null && c.Settings.Mode == ConnectionMode.CompanyApi &&
             (c.QuotaExhaustedUntil == null || c.QuotaExhaustedUntil <= now) &&
             (c.Settings.Authentication == ProviderAuth.None || ConnectionKey(c).HasKey));
 

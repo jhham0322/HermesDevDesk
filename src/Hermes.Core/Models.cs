@@ -17,6 +17,8 @@ public sealed class ProjectEntry
 }
 public sealed class WorkItem
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? PreferredLocalConnectionId { get; set; }
     public string? ModelConnectionId { get; set; }
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string ProjectId { get; set; } = "";

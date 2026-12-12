@@ -3,6 +3,10 @@ using System.Diagnostics;
 using System.Text.Json;
 using Hermes.Core;
 
+if (args.SequenceEqual(new[] { "serve" }) && Path.GetFileName(Environment.ProcessPath) == "ollama.exe")
+{ await LocalModelStartupTests.Serve(); return; }
+if (args.Contains("--local-model-startup"))
+{ await LocalModelStartupTests.Run(args[Array.IndexOf(args, "--root") + 1], args[Array.IndexOf(args, "--codex") + 1]); return; }
 if (args.Contains("--local-ai-catalog-only")) { await LocalAiTests.Run((ok, label) => { if (!ok) throw new InvalidOperationException(label); Console.WriteLine("PASS: " + label); }); return; }
 
 if (args.Length == 2 && args[0] == "--git-branch-files")

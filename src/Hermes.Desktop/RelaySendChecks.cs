@@ -133,6 +133,26 @@ public partial class MainWindow
         var error = new TranscriptEntry("오류", "합성 공급자 오류", DateTime.UtcNow);
         failed.Transcript.Add(error);
         Check(ConversationEntries().Contains(error), "Default view retains model/provider errors");
-        File.WriteAllText(Path.Combine(data, "relay-send-report.json"), JsonSerializer.Serialize(new { passed = true, exactModel = "gpt-6-luna", probes, generations, models, unexpectedRoutes, noExistingTask = true, missingUsageSupported = true, actualOfficialEngine = true, imageSent, fileSent, drmSkillSent, followupFileSent, attachmentOnlySend = true, compactComposerLayoutAndSend = true, programmaticWpfButton = true, engineConnectSentNoRequests = true, realCompanyRequests = false, registeredModelAfterFailure = oneTurnLocalSent, plainChatOneTurn = true, stageNoiseHidden = true }));
+        // An opted-in local source follows only its chat, not the current global engine or other chats.
+        var autoModel = desk.SaveModelConnection(new() { Endpoint = server.BaseUri.AbsoluteUri.TrimEnd('/') + "/v1",
+            Deployment = "owned-binding:latest", Protocol = ProviderProtocol.GatewayChatCompletions, Authentication = ProviderAuth.None },
+            null, alias: "Owned startup binding", launcher: new OllamaLaunchProfile(Path.Combine(data, "missing-ollama.exe"), new string('0', 64), null), changeLauncher: true);
+        desk.Configure(new() { Mode = ConnectionMode.ExistingChatGptCli, OAuthAccountId = "synthetic-stale-account",
+            Endpoint = "", Deployment = "unused-cloud-model" });
+        Refresh();
+        SelectTask(failed);
+        var selectedBinding = desk.RegisteredModelChoice(autoModel);
+        Model.SelectedItem = selectedBinding;
+        Check(failed.PreferredLocalConnectionId == autoModel.Id, "Explicit local startup profile should be saved per chat");
+        var sibling = desk.NewTask(project, "No startup binding");
+        SelectTask(sibling);
+        Model.SelectedItem = DeskController.ChatGptCatalogPending;
+        modelDrafts.Clear();
+        SelectTask(failed);
+        Check((Model.SelectedItem as string) == selectedBinding && sibling.PreferredLocalConnectionId == null && generations == 3 && models == 0,
+            "Reopening an assigned chat should restore its local choice without requesting a model or starting Ollama");
+        Model.SelectedItem = DeskController.ChatGptCatalogPending;
+        Check(failed.PreferredLocalConnectionId == null, "Choosing a different source must remove the local startup assignment");
+        File.WriteAllText(Path.Combine(data, "relay-send-report.json"), JsonSerializer.Serialize(new { passed = true, exactModel = "gpt-6-luna", probes, generations, models, unexpectedRoutes, noExistingTask = true, missingUsageSupported = true, actualOfficialEngine = true, imageSent, fileSent, drmSkillSent, followupFileSent, attachmentOnlySend = true, compactComposerLayoutAndSend = true, programmaticWpfButton = true, engineConnectSentNoRequests = true, realCompanyRequests = false, registeredModelAfterFailure = oneTurnLocalSent, plainChatOneTurn = true, stageNoiseHidden = true, perChatOllamaBinding = true }));
     }
 }

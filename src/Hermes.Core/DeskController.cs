@@ -5,6 +5,7 @@ public sealed partial class DeskController : IAsyncDisposable
 {
     public StateStore Store { get; }
     public AppState State { get; }
+    private readonly LocalModelStartup localStartup = new();
     public AppServerClient? Engine { get; private set; }
     public string DataDirectory { get; }
     public ChatGptPlanAuth ChatGptPlan { get; private set; } = null!;
@@ -242,12 +243,12 @@ public sealed partial class DeskController : IAsyncDisposable
         project.ParentProjectId = source.Id; project.WorktreeBranch = created.Branch; project.BaseCommit = created.Commit;
         var task = NewTask(project, title); Save(); return (project, task);
     }
-    public async Task ConnectAsync(string exe, string cwd, CancellationToken cancellation = default)
+    public async Task ConnectAsync(string exe, string cwd, CancellationToken cancellation = default, bool prepareLocalModel = false)
     {
         if (connecting) throw new HermesException("이미 연결 중입니다.");
-        connecting = true; try { await ConnectCoreAsync(exe, cwd, cancellation); } finally { connecting = false; }
+        connecting = true; try { await ConnectCoreAsync(exe, cwd, cancellation, prepareLocalModel); } finally { connecting = false; }
     }
-    private async Task ConnectCoreAsync(string exe, string cwd, CancellationToken cancellation)
+    private async Task ConnectCoreAsync(string exe, string cwd, CancellationToken cancellation, bool prepareLocalModel)
     {
         ComputerStopRequested?.Invoke(null);
         var previousEngine = Engine; Engine = null;
@@ -255,6 +256,7 @@ public sealed partial class DeskController : IAsyncDisposable
         if (company != null) { await company.DisposeAsync(); company = null; }
         loadedThreads.Clear(); disabledMcp.Clear(); SubscriptionReady = false;
         cancellation.ThrowIfCancellationRequested();
+        if (prepareLocalModel) await EnsureActiveLocalModelAsync(cancellation);
         var client = new AppServerClient(); Engine = client;
         using var cancelConnect = cancellation.Register(() => { _ = client.DisposeAsync(); });
         client.Notification += e => dispatch(() => { if (ReferenceEquals(Engine, client)) Handle(e); });
@@ -457,6 +459,15 @@ public sealed partial class DeskController : IAsyncDisposable
         }
         catch (Exception e) { task.Status = "실패"; task.Transcript.Add(new("오류", ConnectionErrors.Describe(e), DateTime.UtcNow)); Save(); throw; }
     }
+    private async Task EnsureActiveLocalModelAsync(CancellationToken cancellation = default)
+    {
+        if (ActiveModelConnection is not { LocalLauncher: not null } connection) return;
+        var fingerprint = State.Provider.Fingerprint;
+        await localStartup.EnsureAsync(connection, cancellation);
+        if (State.Provider.Fingerprint != fingerprint || ActiveModelConnection?.Id != connection.Id)
+            throw new HermesException("준비하는 동안 모델 선택이 바뀌었습니다. 선택한 모델로 다시 보내세요.");
+    }
+
     private ProjectEntry Project(WorkItem task) => State.Projects.Single(p => p.Id == task.ProjectId);
     public async Task StartAsync(WorkItem task, string prompt, string model, bool writable, IReadOnlyList<ProjectImage>? images = null, string? mcpHostExe = null, IReadOnlyList<ProjectSkill>? skills = null, string? effort = null, IReadOnlyList<ProjectFileAttachment>? files = null, bool continueUntilComplete = false, bool requirePlan = false)
     {
@@ -468,6 +479,14 @@ public sealed partial class DeskController : IAsyncDisposable
         if (IsRunning(task)) throw new HermesException("이 채팅이 이미 실행 중입니다.");
         if (string.IsNullOrWhiteSpace(prompt) || prompt.Length > 100_000 || !Models.Contains(model)) throw new HermesException("작업 내용과 사용 가능한 모델을 선택하세요.");
         if (!string.IsNullOrEmpty(effort) && (!ModelEfforts.TryGetValue(model, out var supported) || !supported.Contains(effort))) throw new HermesException("선택 모델이 제공한 추론 수준을 선택하세요.");
+        if (ActiveModelConnection?.LocalLauncher != null)
+        {
+            if (!string.Equals(model, State.Provider.Deployment, StringComparison.Ordinal))
+                throw new HermesException("자동 시작은 등록된 서버 모델 ID로만 실행할 수 있습니다.");
+            await EnsureActiveLocalModelAsync();
+            if (IsRunning(task) || !ReferenceEquals(engine, Engine) || connectedFingerprint != State.Provider.Fingerprint)
+                throw new HermesException("연결 또는 작업 상태가 바뀌었습니다. 다시 보내세요.");
+        }
         writable = !task.IsReview; // Compatibility flag no longer selects an OS sandbox.
         task.WritablePreference = writable;
         ComputerLifecycleEvent?.Invoke(task, "new-command");
@@ -527,6 +546,7 @@ public sealed partial class DeskController : IAsyncDisposable
         var startingProcess = ActiveProcess(task);
         task.Writable = writable; task.Status = "시작 중"; task.Updated = DateTime.UtcNow;
         if (startingProcess?.RequirePlan == true) SaveCheckpoint(startingProcess); else Save();
+        task.PreferredLocalConnectionId = ActiveModelConnection is { LocalLauncher: not null } local ? local.Id : null;
         task.Model = model; task.ModelConnectionId = ActiveModelConnection?.Id; task.ProviderFingerprint = connectedFingerprint; company?.BeginTask(task.Id, model);
         try
         {
