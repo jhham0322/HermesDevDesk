@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.Text.Json;
 using Hermes.Core;
 
+if (args.Contains("--local-ai-catalog-only")) { await LocalAiTests.Run((ok, label) => { if (!ok) throw new InvalidOperationException(label); Console.WriteLine("PASS: " + label); }); return; }
+
 if (args.Length == 2 && args[0] == "--git-branch-files")
 {
     await GitBranchFileTests.Run(Path.GetFullPath(args[1]), (condition, message) =>
@@ -307,6 +309,7 @@ ExecutionMemoryTests.Run(baseDir, Assert);
 await McpMemoryTests.Run(baseDir, Assert);
 await HostedVllmTests.Run(baseDir, Assert);
 await ModelConnectionTests.Run(baseDir, Assert);
+await LocalAiTests.Run(Assert);
 await CompanyTests.Run(baseDir, Assert);
 await AnthropicTests.Run(baseDir, Assert);
 await SimpleGatewayTests.Run(baseDir, Assert);

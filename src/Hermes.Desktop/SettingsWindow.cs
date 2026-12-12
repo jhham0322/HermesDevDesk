@@ -101,6 +101,7 @@ public sealed partial class SettingsWindow : Window
         var management = new UIElement[] { modelHeading, savedModels, modelButtons, exportHint };
         foreach (var element in management) content.Children.Remove(element);
         for (int i = 0; i < management.Length; i++) content.Children.Insert(2 + i, management[i]);
+        content.Children.Insert(2, LocalAiSetup());
         savedModels.SelectedItem = desk.State.ModelConnections.FirstOrDefault(c => c.Id == editingId);
         Closed += (_, _) => { draftTimer.Stop(); desk.Save(); key.Clear(); };
     }
