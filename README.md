@@ -1,6 +1,8 @@
-# Hermes DevDesk 0.8.81
+# Hermes DevDesk 0.8.82
 
-## [⬇ 최신 Windows 설치본 다운로드 · v0.8.81 (64비트)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.81/HermesDevDesk-0.8.81-win-x64-Setup.exe)
+## [⬇ 최신 Windows 설치본 다운로드 · v0.8.82 (64비트)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.82/HermesDevDesk-0.8.82-win-x64-Setup.exe)
+
+**0.8.82 모델 선택:** ChatGPT 계정이 제공하는 모델과 지원 추론 수준을 선택할 수 있습니다. 별도로 저장한 로컬·API 모델은 작업창의 ‘등록 모델’에서 선택하세요.
 
 **0.8.81 로컬 AI 연결:** 연결 설정에서 Ollama 또는 LM Studio 주소를 고르거나 사설 서버 주소를 입력하고, 모델 목록을 불러와 저장하세요. 이미 실행 중인 OpenAI 호환 서버를 사용합니다.
 
