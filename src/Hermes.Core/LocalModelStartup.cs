@@ -158,9 +158,14 @@ internal sealed class LocalModelStartup
             WorkingDirectory = Path.GetDirectoryName(path) ?? throw new IOException("Ollama directory missing")
         };
         info.ArgumentList.Add("serve");
-        foreach (var k in info.Environment.Keys.Where(k => k.StartsWith("OLLAMA_", StringComparison.OrdinalIgnoreCase) ||
-            k.Contains("API_KEY", StringComparison.OrdinalIgnoreCase) || k.Contains("TOKEN", StringComparison.OrdinalIgnoreCase) ||
-            k.StartsWith("AWS_", StringComparison.OrdinalIgnoreCase)).ToArray()) info.Environment.Remove(k);
+        // Pass only OS/profile/runtime locations; no ambient API, SSH, GitHub or login credentials.
+        var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "SystemRoot", "windir", "SystemDrive",
+            "USERPROFILE", "HOME", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "ProgramData",
+            "ProgramFiles", "ProgramFiles(x86)", "CommonProgramFiles", "CommonProgramFiles(x86)",
+            "OS", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER", "DOTNET_ROOT" };
+        foreach (var k in info.Environment.Keys.Where(k => !allowed.Contains(k)).ToArray()) info.Environment.Remove(k);
+        info.Environment["PATH"] = string.Join(Path.PathSeparator, Path.GetDirectoryName(path),
+            Environment.GetFolderPath(Environment.SpecialFolder.System), Environment.GetFolderPath(Environment.SpecialFolder.Windows));
         info.Environment["OLLAMA_HOST"] = "127.0.0.1:" + port;
         info.Environment["OLLAMA_KEEP_ALIVE"] = "2m";
         info.Environment["OLLAMA_MAX_LOADED_MODELS"] = "1";

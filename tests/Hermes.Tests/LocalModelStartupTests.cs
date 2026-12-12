@@ -20,6 +20,8 @@ internal static class LocalModelStartupTests
         if (Environment.GetEnvironmentVariable("OLLAMA_KEEP_ALIVE") != "2m" || Environment.GetEnvironmentVariable("OLLAMA_NO_CLOUD") != "1" ||
             Environment.GetEnvironmentVariable("OLLAMA_MAX_LOADED_MODELS") != "1" || Environment.GetEnvironmentVariable("OLLAMA_NUM_PARALLEL") != "1")
             throw new IOException("Unexpected fixture startup environment");
+        if (Environment.GetEnvironmentVariable("GITHUB_PAT") != null || Environment.GetEnvironmentVariable("HERMES_FIXTURE_SECRET") != null)
+            throw new IOException("Ambient credentials reached the launcher child.");
         var host = new Uri("http://" + Environment.GetEnvironmentVariable("OLLAMA_HOST"));
         if (host.Host != "127.0.0.1") throw new IOException("Fixture must be local only");
         File.AppendAllText(Path.Combine(data, "launches"), "1" + Environment.NewLine);
@@ -73,6 +75,10 @@ internal static class LocalModelStartupTests
         var settings = new ProviderSettings { Endpoint = $"http://127.0.0.1:{port}/v1", Deployment = Model,
             Protocol = ProviderProtocol.GatewayChatCompletions, Authentication = ProviderAuth.None, UseAdvancedSettings = true };
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
+        var previousPat = Environment.GetEnvironmentVariable("GITHUB_PAT");
+        var previousFixtureSecret = Environment.GetEnvironmentVariable("HERMES_FIXTURE_SECRET");
+        Environment.SetEnvironmentVariable("GITHUB_PAT", "synthetic-never-forward");
+        Environment.SetEnvironmentVariable("HERMES_FIXTURE_SECRET", "synthetic-never-forward");
         var dispatch = new ConcurrentQueue<Action>();
         await using var desk = new DeskController(Path.Combine(root, "desk"), dispatch.Enqueue);
         var projectPath = Path.Combine(root, "project"); Directory.CreateDirectory(projectPath);
@@ -111,7 +117,12 @@ internal static class LocalModelStartupTests
             if (File.ReadAllLines(Path.Combine(models, "launches")).Length != 1) throw new IOException("Wrong model caused extra launch");
             Console.WriteLine("PASS reachable Ollama with wrong model fails, does not start a duplicate or send a message.");
         }
-        finally { try { await http.GetAsync($"http://127.0.0.1:{port}/fixture-stop"); } catch (Exception e) when (e is HttpRequestException or OperationCanceledException) { } }
+        finally
+        {
+            Environment.SetEnvironmentVariable("GITHUB_PAT", previousPat);
+            Environment.SetEnvironmentVariable("HERMES_FIXTURE_SECRET", previousFixtureSecret);
+            try { await http.GetAsync($"http://127.0.0.1:{port}/fixture-stop"); } catch (Exception e) when (e is HttpRequestException or OperationCanceledException) { }
+        }
         var offline = new ModelConnection { Settings = new() { Endpoint = $"http://127.0.0.1:{FreePort()}/v1", Deployment = Model, Authentication = ProviderAuth.None }, LocalLauncher = profile };
         int count = 0;
         var unavailable = new LocalModelStartup((_, _) => { count++; return null; }, TimeSpan.FromMilliseconds(650));
