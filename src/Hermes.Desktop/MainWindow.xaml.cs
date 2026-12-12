@@ -41,6 +41,11 @@ public partial class MainWindow : Window
         UsageStart.SelectedDate = DateTime.UtcNow.Date.AddDays(-6); UsageEnd.SelectedDate = DateTime.UtcNow.Date;
         desk.Diagnostic += s => { Logs.AppendText(s + "\n"); if (Logs.Text.Length > 200_000) Logs.Text = Logs.Text[^100_000..]; Logs.ScrollToEnd(); };
         Refresh(); RefreshFiles(); Closing += Window_Closing;
+        Loaded += async (_, _) =>
+        {
+            if (!desk.State.Provider.IsChatGptPlanOAuth) return;
+            await Guard(RefreshChatGptComposerAsync, "chatgpt-model-list", showDialog: false);
+        };
         draftTimer.Tick += (_, _) => ProcessDrafts(); draftTimer.Start(); ProcessDrafts();
     }
     private void Refresh() => RefreshForConversation(null);
@@ -70,11 +75,18 @@ public partial class MainWindow : Window
             var activeConnection = desk.ActiveModelConnection;
             var activeChanged = displayedConnectionId != activeConnection?.Id;
             displayedConnectionId = activeConnection?.Id;
-            var selected = desk.HasPendingModel ? desk.State.PendingModel : activeChanged && activeConnection != null
-                ? desk.ModelChoice(activeConnection.Id, activeConnection.Settings.Deployment) : Model.SelectedItem as string;
+            var oauthMode = desk.State.Provider.IsChatGptPlanOAuth;
+            var oauthAccount = desk.State.Provider.OAuthAccountId;
+            var accountChanged = displayedChatGptAccountId != oauthAccount;
+            displayedChatGptAccountId = oauthAccount;
+            var activeChoice = activeConnection == null ? null : desk.ModelChoice(activeConnection.Id, activeConnection.Settings.Deployment);
+            var selected = desk.HasPendingModel ? desk.State.PendingModel : accountChanged && oauthMode
+                ? desk.DefaultChatGptModelChoice : activeChanged && activeChoice != null ? activeChoice : Model.SelectedItem as string;
             if (!Model.Items.Cast<string>().SequenceEqual(visibleModels)) Model.ItemsSource = visibleModels;
-            Model.SelectedItem = visibleModels.Contains(selected!) ? selected : activeConnection != null
-                ? desk.ModelChoice(activeConnection.Id, activeConnection.Settings.Deployment) : visibleModels.FirstOrDefault();
+            var preferred = oauthMode ? desk.DefaultChatGptModelChoice ?? DeskController.ChatGptCatalogPending : activeChoice;
+            Model.SelectedItem = visibleModels.Contains(selected!) && !(selected == DeskController.ChatGptCatalogPending && preferred != selected)
+                ? selected : visibleModels.Contains(preferred!) ? preferred : visibleModels.FirstOrDefault();
+            UpdateEffortChoices();
             Model.ToolTip = desk.HasPendingModel ? "입력한 모델 · URL/키를 저장하고 연결하세요" : "설정한 모델 · " + desk.AccountStatus;
             ProviderHint.Text = desk.State.Provider.IsChatGptPlanOAuth ? "ChatGPT plan OAuth · " + desk.AccountStatus : desk.State.Provider.Mode == ConnectionMode.CompanyApi ? "회사 API · 선택한 모델로 전송" : "ChatGPT CLI · 구독 사용량 사용";
             StartButton.IsEnabled = CanSubmit();
@@ -320,13 +332,26 @@ public partial class MainWindow : Window
     private async Task ConnectSelectedEngineAsync()
     {
         if (desk.State.Tasks.Any(DeskController.IsRunning)) throw new Hermes.Core.HermesException("실행 중인 작업을 먼저 중단하세요.");
-        if (desk.State.Provider.Mode == ConnectionMode.CompanyApi && Model.SelectedItem is string choice)
+        if (Model.SelectedItem is string choice)
+        {
+            if (choice == DeskController.ChatGptCatalogPending) { await RefreshChatGptComposerAsync(); return; }
+            if (choice == DeskController.ChatGptAccountChoice) { ChatGptPlan_Click(this, new RoutedEventArgs()); return; }
             desk.SelectModelForNewRequest(choice);
+        }
         var exe = (File.Exists(desk.State.CodexPath) ? desk.State.CodexPath : null) ?? AppServerClient.FindInstalledCodex() ?? throw new Hermes.Core.HermesException("공식 Codex CLI를 설치하고 codex.exe를 선택하세요. 자동 설치/로그인은 수행하지 않습니다.");
         await desk.ConnectAsync(exe, CurrentProject?.Root ?? throw new Hermes.Core.HermesException("엔진 연결 전에 프로젝트를 등록/선택하세요."));
         Refresh();
     }
     private string? displayedConnectionId;
+    private string? displayedChatGptAccountId;
+    private async Task RefreshChatGptComposerAsync()
+    {
+        Footer.Text = "ChatGPT 계정의 모델 목록을 확인하는 중…";
+        await desk.RefreshChatGptPlanCatalogAsync();
+        Refresh();
+        Footer.Text = desk.DefaultChatGptModelChoice == null ? "이 계정에서 사용할 수 있는 ChatGPT 모델이 없습니다. ChatGPT 계정을 확인하세요."
+            : $"ChatGPT 모델 {desk.Models.Count}개 · 등록한 모델은 별도 표시됩니다.";
+    }
 
     private async void Start_Click(object sender, RoutedEventArgs e) => await Guard(async () =>
     {
@@ -336,8 +361,12 @@ public partial class MainWindow : Window
         var choice = Model.SelectedItem as string ?? "";
         var chosenModel = desk.DeploymentForChoice(choice);
         var steering = CurrentTask?.Status is "실행 중" or "계속 실행 대기";
-        if (desk.State.Provider.Mode == ConnectionMode.CompanyApi && !steering && desk.SelectModelForNewRequest(choice))
-            chosenModel = desk.State.Provider.Deployment;
+        if (!steering)
+        {
+            if (choice == DeskController.ChatGptCatalogPending) { await RefreshChatGptComposerAsync(); return; }
+            if (choice == DeskController.ChatGptAccountChoice) { ChatGptPlan_Click(this, new RoutedEventArgs()); return; }
+            if (desk.SelectModelForNewRequest(choice)) chosenModel = desk.State.Provider.Deployment;
+        }
         if (desk.HasPendingModel || (!desk.SubscriptionReady && !desk.CanConnectCompany && desk.State.Provider.Mode == ConnectionMode.CompanyApi))
         {
             Footer.Text = "서버 URL, API 키, 모델명을 저장하세요.";
@@ -369,7 +398,12 @@ public partial class MainWindow : Window
             }
             finally { connectingCompany = false; Refresh(); }
         }
-        if (desk.State.Provider.Mode != ConnectionMode.CompanyApi && !desk.Models.Contains(chosenModel))
+        if (!steering && desk.State.Provider.IsChatGptPlanOAuth && !desk.Models.Contains(chosenModel))
+        {
+            Refresh();
+            throw new Hermes.Core.HermesException("선택한 모델을 이 ChatGPT 계정에서 사용할 수 없습니다. 목록을 다시 확인해 모델을 선택하세요.");
+        }
+        if (!steering && desk.State.Provider.Mode != ConnectionMode.CompanyApi && !desk.Models.Contains(chosenModel))
             chosenModel = desk.Models.FirstOrDefault() ?? throw new Hermes.Core.HermesException("ChatGPT 계정에서 사용할 수 있는 모델이 없습니다.");
         if (task.Status is "실행 중" or "계속 실행 대기")
         {

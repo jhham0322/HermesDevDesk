@@ -68,6 +68,12 @@ internal static class ChatGptPlanTests
         }
         await auth.SignInAsync(null,Open,false,CancellationToken.None); await callback!;
         var account = auth.Accounts().Single(); check(account.PlanAllowed, "OAuth granted plan scope retained");
+        var fixture = JsonSerializer.SerializeToElement(new object[] {
+            new { visibility = "list", slug = "first", display_name = "Thinking", supported_reasoning_levels = new object[] { "low", new { effort = "high" }, "low", "not valid" } },
+            new { visibility = "hidden", slug = "private", supported_reasoning_levels = new[] { "ultra" } },
+            new { visibility = "list", slug = "second", supportedReasoningEfforts = new[] { new { reasoningEffort = "medium" } } } });
+        var choices = ChatGptPlanAuth.ReadVisibleModels(fixture);
+        check(choices.Select(m => m.Slug).SequenceEqual(new[]{"first", "second"}) && choices[0].ReasoningEfforts!.SequenceEqual(new[]{"low","high"}) && choices[1].ReasoningEfforts!.SequenceEqual(new[]{"medium"}), "Official visible catalog parses per-model efforts without inventing hidden, duplicate or malformed options");
         var catalog = await auth.ModelsAsync(account.Id,CancellationToken.None); check(catalog.Count == 1 && catalog[0].Slug == "visible", "OAuth server model visibility and slug preserved");
         check(refreshes == 1, "OAuth near-expiry refresh is performed once");
         await Task.WhenAll(Enumerable.Range(0,4).Select(_ => auth.LeaseAsync(account.Id,CancellationToken.None)));
@@ -95,10 +101,22 @@ internal static class ChatGptPlanTests
             desk.SaveModelConnection(new ProviderSettings{Endpoint="https://company.invalid/v1",Deployment="company-fixture",Protocol=ProviderProtocol.GatewayResponses,Authentication=ProviderAuth.None,UseAdvancedSettings=true},null);
             var saved=desk.ExportModelConnections();
             desk.Configure(new ProviderSettings{Mode=ConnectionMode.ExistingChatGptCli,OAuthAccountId=account.Id,Endpoint="",Deployment="oauth-model"});
-            desk.SetChatGptPlanCatalog([new("oauth-model", "OpenAI model")]);
-            check(desk.DisplayModels.SequenceEqual(new[]{"OpenAI model"}) && desk.DeploymentForChoice("OpenAI model") == "oauth-model","OAuth picker uses only active account server models");
+            desk.SetChatGptPlanCatalog([new("oauth-model", "OpenAI model", ["low", "high"]), new("other-oauth", "Other model")]);
+            var registered = desk.RegisteredModelChoice(desk.State.ModelConnections.Single());
+            check(desk.DisplayModels.SequenceEqual(new[]{"OpenAI model", "Other model", registered}) && desk.DeploymentForChoice("OpenAI model") == "oauth-model","OAuth picker shows verified active account and separately labeled registered models");
+            check(desk.ModelEfforts["oauth-model"].SequenceEqual(new[]{"low", "high"}) && desk.ModelEfforts["other-oauth"].Count == 0, "OAuth efforts come from the selected account model metadata only");
+            desk.MergeChatGptEffortMetadata(JsonSerializer.SerializeToElement(new { data = new[] {
+                new { model = "oauth-model", supportedReasoningEfforts = new[] { new { reasoningEffort = "ultra" } } },
+                new { model = "other-oauth", supportedReasoningEfforts = new[] { new { reasoningEffort = "medium" } } },
+                new { model = "not-from-account", supportedReasoningEfforts = new[] { new { reasoningEffort = "low" } } } } }));
+            check(desk.ModelEfforts["oauth-model"].SequenceEqual(new[]{"low","high"}) &&
+                desk.ModelEfforts["other-oauth"].SequenceEqual(new[]{"medium"}) &&
+                !desk.ModelEfforts.ContainsKey("not-from-account"), "Bundled engine supplements only missing efforts of exact authenticated model slugs");
+            check(!desk.SelectModelForNewRequest("company-fixture") && desk.State.Provider.IsChatGptPlanOAuth, "Undecorated model names cannot silently switch providers");
             check(desk.ExportModelConnections()==saved,"OAuth connection leaves existing company model export unchanged");
-            check(desk.SelectModelConnection("company-fixture")&&!desk.State.Provider.IsChatGptPlanOAuth&&desk.ExportModelConnections()==saved,"Existing company model selection works after OAuth without conversion");
+            check(desk.SelectModelForNewRequest(registered)&&!desk.State.Provider.IsChatGptPlanOAuth&&desk.ExportModelConnections()==saved,"Explicit registered selection switches provider without converting credentials");
+            check(desk.DisplayModels.Contains(DeskController.ChatGptAccountChoice) && desk.State.LastChatGptPlanAccountId == account.Id, "Returning to saved ChatGPT account does not require re-entering registration");
+            check(desk.ModelEfforts.Count == 0, "Switching provider discards previously selected OAuth efforts");
         }
         var emptyRoot=Path.Combine(root,"owned-oauth-restart");
         await using(var desk=new DeskController(emptyRoot)) {desk.Configure(new ProviderSettings{Mode=ConnectionMode.ExistingChatGptCli,OAuthAccountId=account.Id,Endpoint="",Deployment="oauth-model"});}

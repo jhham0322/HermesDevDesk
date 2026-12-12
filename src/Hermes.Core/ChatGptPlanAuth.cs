@@ -7,7 +7,7 @@ using System.Text.Json;
 namespace Hermes.Core;
 
 public sealed record ChatGptAccount(string Id, string Label, bool SignedIn, bool PlanAllowed);
-public sealed record ChatGptModel(string Slug, string DisplayName) { public override string ToString() => DisplayName; }
+public sealed record ChatGptModel(string Slug, string DisplayName, IReadOnlyList<string>? ReasoningEfforts = null) { public override string ToString() => DisplayName; }
 public sealed record ChatGptLease(string AccessToken, DateTimeOffset Expires, string AccountId) { public override string ToString() => "ChatGPT lease (credential hidden)"; }
 internal sealed class ChatGptRegistration
 {
@@ -190,8 +190,25 @@ public sealed class ChatGptPlanAuth : IDisposable
         var lease = await LeaseAsync(id, ct); var request = new HttpRequestMessage(HttpMethod.Get, Resource + "/models"); request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", lease.AccessToken);
         using var result = await Json(request, ct);
         if (result.RootElement.Property("models") is not { ValueKind: JsonValueKind.Array } models) throw new IOException("Account model catalog not returned; no cached entitlement assumed");
-        return models.EnumerateArray().Where(m => m.Text("visibility") == "list" && m.Text("slug").Length > 0).Select(m => new ChatGptModel(m.Text("slug"), m.Text("display_name").Length > 0 ? m.Text("display_name") : m.Text("slug"))).ToArray();
+        return ReadVisibleModels(models);
     }
+    internal static IReadOnlyList<ChatGptModel> ReadVisibleModels(JsonElement models) => models.EnumerateArray()
+        .Where(m => m.Text("visibility") == "list" && m.Text("slug").Length > 0)
+        .Select(m => new ChatGptModel(m.Text("slug"), m.Text("display_name").Length > 0 ? m.Text("display_name") : m.Text("slug"), ReadEfforts(m)))
+        .DistinctBy(m => m.Slug).ToArray();
+
+    internal static IReadOnlyList<string> ReadEfforts(JsonElement model)
+    {
+        foreach (var key in new[] { "supported_reasoning_levels", "supported_reasoning_efforts", "supportedReasoningEfforts" })
+        {
+            if (model.Property(key) is not { ValueKind: JsonValueKind.Array } values) continue;
+            return values.EnumerateArray().Select(v => v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" :
+                v.ValueKind == JsonValueKind.Object ? new[] { v.Text("effort"), v.Text("reasoning_effort"), v.Text("reasoningEffort") }.FirstOrDefault(x => x.Length > 0) ?? "" : "")
+                .Where(s => s.Length is > 0 and <= 32 && s.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')).Distinct(StringComparer.Ordinal).ToArray();
+        }
+        return [];
+    }
+
     public async Task<bool> SignOutAsync(string id, CancellationToken ct)
     {
         using var gate = await Lock(ct); var all = Load(); var r = all.Single(x => x.Id == id); bool revoked = r.Refresh.Length == 0;

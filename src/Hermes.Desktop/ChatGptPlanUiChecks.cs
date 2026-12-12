@@ -68,9 +68,18 @@ public sealed partial class MainWindow
             UseHermesChatGpt = true, OAuthAccountId = "synthetic" });
         desk.Models.Add("synthetic-official-model");
         Refresh();
-        Check(Model.Items.Cast<string>().SequenceEqual(["synthetic-official-model"]) &&
+        var registered = desk.RegisteredModelChoice(desk.State.ModelConnections.Single());
+        Check(Model.Items.Cast<string>().SequenceEqual(["synthetic-official-model", registered]) &&
             desk.DeploymentForChoice("synthetic-official-model") == "synthetic-official-model",
-            "ChatGPT mode only exposes the official engine catalog");
+            "ChatGPT mode separates the official engine catalog from a registered model");
+        desk.ModelEfforts["synthetic-official-model"] = ["low", "high"];
+        Model.SelectedItem = "synthetic-official-model"; UpdateEffortChoices();
+        Check(Effort.Items.Cast<string>().SequenceEqual(["기본", "low", "high"]) && Effort.IsEnabled, "Composer renders per-model effort choices");
+        Effort.SelectedItem = "high"; Refresh();
+        Check(Equals(Effort.SelectedItem, "high"), "Refresh preserves the chosen supported effort");
+        Model.SelectedItem = registered;
+        Check(Effort.Items.Count == 1 && !Effort.IsEnabled, "Registered choice does not inherit OAuth effort");
+        Check(desk.SelectModelForNewRequest(registered) && desk.State.Provider.Deployment == "custom-model", "Composer registered choice resolves to its saved deployment");
         File.WriteAllText(Path.Combine(data,"chatgpt-plan-ui-report.json"),JsonSerializer.Serialize(new{passed=true,checks,realLogin=false,realModelCalls=0,nativeMouse=false}));
     }
 }

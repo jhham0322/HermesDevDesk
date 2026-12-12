@@ -10,6 +10,20 @@ public sealed partial class DeskController : IAsyncDisposable
     public ChatGptPlanAuth ChatGptPlan { get; private set; } = null!;
     private DateTimeOffset oauthEngineExpires;
     private readonly Dictionary<string, string> oauthModelChoices = [];
+    public const string ChatGptCatalogPending = "ChatGPT · 모델 목록 새로고침";
+    public const string ChatGptAccountChoice = "ChatGPT · 계정 모델 선택…";
+    public string RegisteredModelChoice(ModelConnection model) => "등록 모델 · " + ModelChoice(model.Id, model.Settings.Deployment);
+    public ModelConnection? FindRegisteredModelChoice(string choice) => State.ModelConnections.FirstOrDefault(c => RegisteredModelChoice(c) == choice);
+    public bool IsChatGptPickerAction(string choice) => choice is ChatGptCatalogPending or ChatGptAccountChoice;
+    public string? DefaultChatGptModelChoice => oauthModelChoices.FirstOrDefault(p => p.Value == State.Provider.Deployment).Key ?? oauthModelChoices.Keys.FirstOrDefault();
+    public async Task RefreshChatGptPlanCatalogAsync(CancellationToken cancellation = default)
+    {
+        var id = State.Provider.OAuthAccountId;
+        if (!State.Provider.IsChatGptPlanOAuth || id == null) return;
+        var catalog = await ChatGptPlan.ModelsAsync(id, cancellation);
+        cancellation.ThrowIfCancellationRequested();
+        if (State.Provider.IsChatGptPlanOAuth && State.Provider.OAuthAccountId == id) SetChatGptPlanCatalog(catalog);
+    }
     public bool ChatGptPlanNeedsConnection => State.Provider.IsChatGptPlanOAuth && (!SubscriptionReady || oauthEngineExpires <= DateTimeOffset.UtcNow.AddMinutes(1));
     internal void SetChatGptPlanCatalog(IEnumerable<ChatGptModel> catalog)
     {
@@ -19,9 +33,22 @@ public sealed partial class DeskController : IAsyncDisposable
         foreach (var model in catalog.DistinctBy(model => model.Slug))
         {
             var label = model.DisplayName;
-            while (oauthModelChoices.ContainsKey(label)) label += " · " + model.Slug;
+            while (oauthModelChoices.ContainsKey(label) || IsChatGptPickerAction(label) || label.StartsWith("등록 모델 · ", StringComparison.Ordinal)) label = "GPT · " + label + " · " + model.Slug;
             oauthModelChoices.Add(label, model.Slug);
             Models.Add(model.Slug);
+            ModelEfforts[model.Slug] = model.ReasoningEfforts?.ToList() ?? [];
+        }
+    }
+
+    internal void MergeChatGptEffortMetadata(JsonElement bundled)
+    {
+        if (bundled.ValueKind != JsonValueKind.Object || bundled.Property("data") is not { ValueKind: JsonValueKind.Array } models) return;
+        foreach (var details in models.EnumerateArray())
+        {
+            if (details.ValueKind != JsonValueKind.Object) continue;
+            var slug = details.Text("model");
+            if (!ModelEfforts.TryGetValue(slug, out var current) || current.Count > 0) continue;
+            ModelEfforts[slug] = ChatGptPlanAuth.ReadEfforts(details).ToList();
         }
     }
 
@@ -95,8 +122,9 @@ public sealed partial class DeskController : IAsyncDisposable
     {
         get
         {
-            if (State.Provider.IsChatGptPlanOAuth) return oauthModelChoices.Keys.ToArray();
-            if (State.Provider.Mode != ConnectionMode.CompanyApi) return Models.ToArray();
+            if (State.Provider.IsChatGptPlanOAuth) return (oauthModelChoices.Count > 0 ? oauthModelChoices.Keys.AsEnumerable() : [ChatGptCatalogPending])
+                .Concat(State.ModelConnections.Select(RegisteredModelChoice)).ToArray();
+            if (State.Provider.Mode != ConnectionMode.CompanyApi) return Models.Concat(State.ModelConnections.Select(RegisteredModelChoice)).Distinct().ToArray();
             var names = new List<string>();
             if (HasPendingModel) names.Add(State.PendingModel);
             names.AddRange(State.ModelConnections.Select(c => ModelChoice(c.Id, c.Settings.Deployment)));
@@ -104,6 +132,7 @@ public sealed partial class DeskController : IAsyncDisposable
             if (!string.IsNullOrWhiteSpace(State.Provider.Deployment) && !registered.Contains(State.Provider.Deployment)) names.Add(State.Provider.Deployment);
             names.AddRange(SavedModels.Where(m => !registered.Contains(m)));
             names.AddRange(Models.Where(m => !registered.Contains(m)));
+            if (State.LastChatGptPlanAccountId != null) names.Add(ChatGptAccountChoice);
             return names.Distinct().ToArray();
         }
     }
@@ -141,6 +170,7 @@ public sealed partial class DeskController : IAsyncDisposable
         if (deleteKey) { KeyStore.DeleteOwnKey(); settings.KeyRevision++; }
         var previousModel = State.Provider.Deployment; var previousScope = ModelScope;
         State.Provider = settings;
+        if (settings.IsChatGptPlanOAuth) State.LastChatGptPlanAccountId = settings.OAuthAccountId;
         if (previousScope == ModelScope && !string.IsNullOrWhiteSpace(previousModel)) AddModel(previousModel);
         if (settings.Mode == ConnectionMode.CompanyApi) AddModel(settings.Deployment);
         State.PendingModel = ""; ProviderCheckStatus = ""; Models.Clear(); oauthModelChoices.Clear(); ModelEfforts.Clear(); SubscriptionReady = false; AccountStatus = "설정 저장됨 · 전송 시 연결"; Save();
@@ -235,11 +265,25 @@ public sealed partial class DeskController : IAsyncDisposable
             {
                 var catalog = await ChatGptPlan.ModelsAsync(State.Provider.OAuthAccountId!, cancellation);
                 if (catalog.Count == 0) throw new HermesException("이 ChatGPT 계정에 사용할 수 있는 모델이 없습니다.");
+                SetChatGptPlanCatalog(catalog);
                 var lease = await ChatGptPlan.LeaseAsync(State.Provider.OAuthAccountId!, cancellation);
                 await client.ConnectAsync(exe, cwd, Path.Combine(DataDirectory, "chatgpt-plan", "engine-" + lease.AccountId), chatGptPlan: lease);
+                // The account catalog decides model availability. The bundled engine can supply
+                // compatible effort metadata only for an exact, already authorized model slug.
+                if (catalog.Any(m => m.ReasoningEfforts?.Count is null or 0))
+                {
+                    try
+                    {
+                        var bundled = await client.RequestAsync("model/list", new { limit = 100, includeHidden = false }, timeoutSeconds: 5);
+                        MergeChatGptEffortMetadata(bundled);
+                    }
+                    catch (Exception ex) when (ex is IOException or TimeoutException or OperationCanceledException)
+                    {
+                        cancellation.ThrowIfCancellationRequested();
+                    }
+                }
                 cancellation.ThrowIfCancellationRequested();
                 oauthEngineExpires = lease.Expires;
-                SetChatGptPlanCatalog(catalog);
                 SubscriptionReady = true; AccountStatus = "ChatGPT plan OAuth · " + ChatGptPlan.Accounts().Single(a => a.Id == lease.AccountId).Label + "; model access is verified only by a completed turn.";
                 State.CodexPath = exe; connectedFingerprint = State.Provider.Fingerprint; Save(); return; // OAuth reconnect preserves checkpoints; resumption requires the matching saved process.
             }

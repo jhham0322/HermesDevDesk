@@ -140,12 +140,21 @@ public partial class MainWindow
         ChangeSummary.Visibility = changed > 0 ? Visibility.Visible : Visibility.Collapsed;
         ChangeSummary.Content = $"{changed}개 파일 변경됨 · 검토";
     }
-    private void Model_Changed(object sender, SelectionChangedEventArgs e)
+    private void Model_Changed(object sender, SelectionChangedEventArgs e) => UpdateEffortChoices();
+    private string? effortModelChoice;
+    private void UpdateEffortChoices()
     {
         if (desk == null || Effort == null) return;
-        var model = desk.DeploymentForChoice(Model.SelectedItem as string ?? "");
-        var options = new List<string> { "기본" }; if (desk.ModelEfforts.TryGetValue(model, out var supported)) options.AddRange(supported);
-        Effort.ItemsSource = options; Effort.SelectedIndex = 0;
+        var choice = Model.SelectedItem as string ?? "";
+        var model = desk.DeploymentForChoice(choice);
+        var options = new List<string> { "기본" };
+        if (desk.FindRegisteredModelChoice(choice) == null && desk.ModelEfforts.TryGetValue(model, out var supported)) options.AddRange(supported);
+        var prior = effortModelChoice == choice ? Effort.SelectedItem as string : null;
+        effortModelChoice = choice;
+        if (!Effort.Items.Cast<string>().SequenceEqual(options)) Effort.ItemsSource = options;
+        Effort.SelectedItem = prior != null && options.Contains(prior) ? prior : options[0];
+        Effort.IsEnabled = options.Count > 1;
+        Effort.ToolTip = Effort.IsEnabled ? "선택한 모델에서 지원하는 추론 수준" : "이 모델은 기본 추론 수준을 사용합니다.";
     }
     private void Draft_Changed(object sender, TextChangedEventArgs e)
     {

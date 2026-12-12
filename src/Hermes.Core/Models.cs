@@ -66,6 +66,7 @@ public sealed class AppState
 {
     public BrowserPreferences Browser { get; set; } = new();
     public string? ActiveModelConnectionId { get; set; }
+    public string? LastChatGptPlanAccountId { get; set; }
     public bool ModelSelectedByQuota { get; set; }
     public List<ModelConnection> ModelConnections { get; set; } = [];
     public string PendingModel { get; set; } = "";
