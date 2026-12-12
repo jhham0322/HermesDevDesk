@@ -1,6 +1,8 @@
-# Hermes DevDesk 0.8.84
+# Hermes DevDesk 0.8.85
 
-## [⬇ 최신 Windows 설치본 다운로드 · v0.8.84 (64비트)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.84/HermesDevDesk-0.8.84-win-x64-Setup.exe)
+## [⬇ 최신 Windows 설치본 다운로드 · v0.8.85 (64비트)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.85/HermesDevDesk-0.8.85-win-x64-Setup.exe)
+
+**0.8.85 Qwen/Ollama 자동 시작:** 등록 모델 설정에서 자동 시작을 켜고 채팅에 지정하면 첫 메시지를 보낼 때만 준비를 확인해 시작합니다. 앱 실행이나 채팅을 여는 것만으로는 켜지지 않습니다. [설정 안내](docs/local-model-autostart.md)
 
 **0.8.84 ChatGPT 연결 수정:** 선택한 ChatGPT 모델이 시작하기도 전에 실패하던 문제를 고쳤습니다. 등록한 로컬 모델과 기존 설정은 유지됩니다.
 
