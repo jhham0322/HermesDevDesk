@@ -126,7 +126,7 @@ public partial class MainWindow : Window
         return CurrentTask is { Model.Length: > 0 } task && DeskController.IsRunning(task) &&
             choice.Length > 0 && task.Model != desk.DeploymentForChoice(choice);
     }
-    private bool CanSubmit() => !connectingCompany && !PendingModelSwitchWhileRunning() &&
+    private bool CanSubmit() => !closing && !connectingCompany && !PendingModelSwitchWhileRunning() &&
         (CurrentTask == null || !CurrentTask.Archived) &&
         (CurrentTask == null || !DeskController.IsRunning(CurrentTask) || CurrentTask.Status is "실행 중" or "계속 실행 대기");
     private async Task Guard(Func<Task> action, string operation = "ui-action", bool showDialog = true)
@@ -585,10 +585,11 @@ public partial class MainWindow : Window
         if (new System.Diagnostics.StackTrace().GetFrames().Any(frame => frame.GetMethod() is { Name: "CoreWebView2_WindowCloseRequested", DeclaringType.Namespace: "Microsoft.Web.WebView2.Wpf" })) { e.Cancel = true; return; }
         if (closing) return;
         if (desk.State.Tasks.Any(DeskController.IsRunning) && MessageBox.Show(this, "Hermes의 실행 작업을 중단하고 종료할까요?", "종료", MessageBoxButton.YesNo) != MessageBoxResult.Yes) { e.Cancel = true; return; }
+        updateAfterExit = PrepareUpdateOnNormalExit();
         e.Cancel = true; SaveWindowGeometry(); windowSaveTimer.Stop(); closing = true; draftTimer.Stop();
         foreach (var task in desk.State.Tasks.Where(DeskController.IsRunning).ToList()) { try { await desk.StopAsync(task); } catch (IOException) { } }
         StopComputer(); draftSaveTimer.Stop(); DisposeBrowsers();
-        await terminal.DisposeAsync(); await desk.DisposeAsync(); desk.Save(); _ = Dispatcher.BeginInvoke(new Action(Close));
+        await terminal.DisposeAsync(); await desk.DisposeAsync(); desk.Save(); await LaunchVerifiedUpdateOnExitAsync(); _ = Dispatcher.BeginInvoke(new Action(Close));
     }
 }
 public sealed class AnswerWindow : Window

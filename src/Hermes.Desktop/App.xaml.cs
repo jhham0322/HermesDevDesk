@@ -7,6 +7,24 @@ namespace Hermes.Desktop;
 public partial class App : Application
 {
     private bool reportingError;
+    private Mutex? installedAppUpdateGate;
+    private bool appOwnsUpdateGate;
+
+    private bool ClaimInstalledAppUpdateGate()
+    {
+        var root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","HermesDevDesk","App");
+        if(!string.Equals(Environment.ProcessPath,Path.Combine(root,"HermesDevDesk.exe"),StringComparison.OrdinalIgnoreCase))return true;
+        var lockId=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(root.ToUpperInvariant()))).ToLowerInvariant();
+        installedAppUpdateGate=new(false,@"Local\HermesDevDesk.UpdateV1."+lockId);
+        try { return appOwnsUpdateGate=installedAppUpdateGate.WaitOne(0); }
+        catch(AbandonedMutexException){return appOwnsUpdateGate=true;}
+    }
+    protected override void OnExit(ExitEventArgs e)
+    {
+        if(appOwnsUpdateGate)installedAppUpdateGate?.ReleaseMutex();
+        installedAppUpdateGate?.Dispose();
+        base.OnExit(e);
+    }
     internal Exception? ExpectedUiTestException { get; set; }
     public App()
     {
@@ -26,6 +44,7 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if(e.Args.Length==0&&!ClaimInstalledAppUpdateGate()) {MessageBox.Show("Hermes가 이미 실행 중이거나 업데이트 중입니다.","Hermes DevDesk");Shutdown(0);return;}
         try
         {
             var dataIndex = Array.IndexOf(e.Args, "--data-dir");
@@ -113,7 +132,7 @@ public partial class App : Application
                     catch (Exception ex) { File.WriteAllText(Path.Combine(data, "ui-smoke-error.txt"), ex.ToString()); Shutdown(1); }
                 });
             }
-            else window.Show();
+            else { window.Show(); if(e.Args.Length==0) window.EnableReleaseUpdates(); }
         }
         catch (Exception ex) { var path = Hermes.Core.AppLog.Write(ex, "startup"); MessageBox.Show(Hermes.Core.ConnectionErrors.Describe(ex) + "\n\n오류 로그: " + path, "Hermes DevDesk 시작 실패"); Shutdown(1); }
     }

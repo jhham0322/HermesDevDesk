@@ -22,7 +22,7 @@ if (-not $outputPath.StartsWith($projectRoot.TrimEnd('\') + '\', [StringComparis
 $appPath = Join-Path $outputPath 'app'
 if (-not $SkipPublish -and (Test-Path -LiteralPath $outputPath)) { throw 'Choose a new empty output directory for this build.' }
 if (-not $SkipPublish) {
-    & $DotnetPath publish src/Hermes.Desktop/Hermes.Desktop.csproj -c Release -r win-x64 --self-contained true -o $appPath --nologo -p:NuGetAudit=false "-p:RestorePackagesPath=$packages" --source $PackageSource -p:DebugType=none -p:DebugSymbols=false "-p:PathMap=$projectRoot=/_/HermesDevDesk"
+    & $DotnetPath publish src/Hermes.Desktop/Hermes.Desktop.csproj -c Release -r win-x64 --self-contained true -o $appPath --nologo "-p:RestorePackagesPath=$packages" --source $PackageSource -p:DebugType=none -p:DebugSymbols=false "-p:PathMap=$projectRoot=/_/HermesDevDesk"
     if ($LASTEXITCODE -ne 0) { throw 'Publish failed' }
 }
 foreach ($binary in @('HermesDevDesk.exe','HermesDevDesk.dll')) {

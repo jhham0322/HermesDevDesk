@@ -98,6 +98,7 @@ if (args.Contains("--resume-only"))
 var baseDir = Path.Combine(Environment.CurrentDirectory, "artifacts", "test-scratch", "Hermes-tests-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(baseDir);
 if (args.Contains("--provider-start-config")) { await ProviderStartConfigTests.Run(Path.Combine(baseDir, "provider-start-config"), args[Array.IndexOf(args, "--codex") + 1]); return; }
 if (args.Contains("--daily-quota-only")) { int total=0; await DailyQuotaTests.Run(Path.Combine(baseDir,"daily-quota-only"),(ok,label)=>{if(!ok)throw new IOException(label);total++;Console.WriteLine("PASS: "+label);});Console.WriteLine("Daily quota checks="+total+"; no real model or native UI calls");return; }
+if (args.Contains("--release-updater-only")) { int total=0; await ReleaseUpdaterTests.Run(Path.Combine(baseDir,"release-updater"),(ok,label)=>{if(!ok)throw new IOException(label);total++;Console.WriteLine("PASS: "+label);}); Console.WriteLine("Release update checks="+total+"; no network or installer launch");return; }
 if (args.Contains("--chatgpt-plan-only")) { int total=0; await ChatGptPlanTests.Run(Path.Combine(baseDir,"chatgpt-plan-only"),(ok,label)=>{if(!ok)throw new IOException(label);total++;Console.WriteLine("PASS: "+label);});Console.WriteLine("OAuth checks="+total+"; no real login/model calls");return; }
 if (args.Contains("--continuation-engine")) { await ContinuationEngineTests.Run(Path.Combine(baseDir, "continuation-engine"), args[Array.IndexOf(args, "--codex") + 1]); return; }
 if (args.Contains("--official-command-recovery")) { await OfficialCommandRecoveryTests.Run(Path.Combine(baseDir,"official-command-recovery"),args[Array.IndexOf(args,"--codex")+1],(ok,label)=>{if(!ok)throw new IOException(label);Console.WriteLine("PASS: "+label);});return; }
@@ -179,6 +180,7 @@ await StatePersistenceTests.Run(Path.Combine(baseDir, "state-persistence"), Asse
 await ReportedErrorGuardTests.Run(Path.Combine(baseDir, "reported-errors"), Assert);
 await OperationRecoveryTests.Run(Path.Combine(baseDir, "operation-recovery"), Assert);
 await ChatGptPlanTests.Run(Path.Combine(baseDir, "chatgpt-plan"), Assert);
+await ReleaseUpdaterTests.Run(Path.Combine(baseDir, "release-updater"), Assert);
 await CommandDispatchTests.Run(Path.Combine(baseDir, "command-dispatch"), Assert);
 var toolTask = new WorkItem();
 using (var started = JsonDocument.Parse("""{"id":"memory-1","tool":"hermes_memory"}"""))
