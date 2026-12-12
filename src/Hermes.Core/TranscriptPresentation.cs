@@ -3,6 +3,9 @@ public static class TranscriptPresentation
 {
     public static TranscriptEntry Model(WorkItem task, TranscriptEntry entry, string stage) => entry with { Origin = "model", RequestedModel = task.Model, ResponseModel = task.ResponseModel, RequestId = task.ActiveRequestId, TurnId = task.TurnId ?? "", Stage = stage };
     public static TranscriptEntry Host(string stage, string text, string? turn = null) => new("호스트 보고", text, DateTime.UtcNow) { Origin = "Hermes", Stage = stage, TurnId = turn ?? "" };
+    public static bool IsInternalStageNotice(TranscriptEntry entry) => entry.Kind == "호스트 보고" && entry.Origin == "Hermes" &&
+        ((entry.Stage == "분석" && entry.Text.StartsWith("단계 실행 시작 · ", StringComparison.Ordinal)) ||
+         (entry.Stage == "중간보고" && entry.Text.Contains("다음 행동: 미완료 범위만 이어서 실행. 라운드 ", StringComparison.Ordinal)));
     public static string Label(TranscriptEntry entry)
     {
         if (entry.Kind == "사용자") return "";

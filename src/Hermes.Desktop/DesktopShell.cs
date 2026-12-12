@@ -132,7 +132,7 @@ public partial class MainWindow
         computerEnable.IsChecked = CurrentProject?.ComputerEnabled == true;
         StopButton.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
         CompactRunningStatus.Visibility = composerCollapsed && running ? Visibility.Visible : Visibility.Collapsed;
-        StartButton.ToolTip = CurrentTask?.Status == "실행 중" ? "실행 중 추가 지시 보내기" : "전송 · Enter";
+        UpdateSendToolTip();
         var approvals = desk.Approvals.Count(a => a.Params.Text("threadId") == CurrentTask?.ThreadId);
         ApprovalBadge.Visibility = approvals > 0 ? Visibility.Visible : Visibility.Collapsed;
         ApprovalBadge.Content = $"승인 {approvals}개 검토";
@@ -140,7 +140,16 @@ public partial class MainWindow
         ChangeSummary.Visibility = changed > 0 ? Visibility.Visible : Visibility.Collapsed;
         ChangeSummary.Content = $"{changed}개 파일 변경됨 · 검토";
     }
-    private void Model_Changed(object sender, SelectionChangedEventArgs e) => UpdateEffortChoices();
+    private void UpdateSendToolTip() => StartButton.ToolTip = PendingModelSwitchWhileRunning()
+        ? "실행 중인 요청이 끝난 뒤 모델을 바꿀 수 있습니다. 급하면 현재 요청을 중단하세요."
+        : CurrentTask?.Status == "실행 중" ? "실행 중 추가 지시 보내기" : "전송 · Enter";
+    private void Model_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        UpdateEffortChoices();
+        if (desk == null || StartButton == null) return;
+        StartButton.IsEnabled = CanSubmit();
+        UpdateSendToolTip();
+    }
     private string? effortModelChoice;
     private void UpdateEffortChoices()
     {

@@ -102,7 +102,7 @@ public partial class MainWindow
                 (historyQuery.Length == 0 || e.Text.Contains(historyQuery, StringComparison.OrdinalIgnoreCase)
                 || e.Kind.Contains(historyQuery, StringComparison.OrdinalIgnoreCase)
                 || (e.Origin?.Contains(historyQuery, StringComparison.OrdinalIgnoreCase) ?? false))).ToList();
-        return desk.State.Desktop.ShowProgressSummaries && desk.State.Desktop.ShowHermesToolMessages && !entries.Any(IsLegacyOutputLimitNotice)
+        return desk.State.Desktop.ShowProgressSummaries && desk.State.Desktop.ShowHermesToolMessages && !entries.Any(e => IsLegacyOutputLimitNotice(e) || TranscriptPresentation.IsInternalStageNotice(e))
             ? entries : entries.Where(IsConversationEntryVisible).ToList();
     }
 
@@ -243,7 +243,7 @@ public partial class MainWindow
     }
 
     private bool IsConversationEntryVisible(TranscriptEntry entry) =>
-        !IsLegacyOutputLimitNotice(entry) &&
+        !IsLegacyOutputLimitNotice(entry) && !TranscriptPresentation.IsInternalStageNotice(entry) &&
         (desk.State.Desktop.ShowProgressSummaries || !ProgressMessages.IsHiddenWhenProgressOff(entry)) &&
         (desk.State.Desktop.ShowHermesToolMessages || !ProgressMessages.IsHiddenWhenHermesToolsOff(entry));
 

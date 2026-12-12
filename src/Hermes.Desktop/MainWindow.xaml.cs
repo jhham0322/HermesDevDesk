@@ -107,17 +107,28 @@ public partial class MainWindow : Window
         TaskStatus.Text = CurrentTask == null ? "" : CurrentTask.Status + "  /  " + CurrentTask.Updated.ToLocalTime().ToString("g");
         TaskDetails.Text = CurrentTask == null ? "선택한 작업 없음" : Review.Detail(desk.State, CurrentTask);
         Writable.IsEnabled = CurrentTask == null || !DeskController.IsRunning(CurrentTask);
-        ContinueUntilComplete.IsEnabled = false;
+        ContinueUntilComplete.IsEnabled = CurrentTask == null || !DeskController.IsRunning(CurrentTask);
         RequirementMode.IsEnabled = CurrentTask?.Status is "실행 중" or "계속 실행 대기";
         if (!RequirementMode.IsEnabled) RequirementMode.SelectedIndex = 0;
-        ContinueUntilComplete.IsChecked = true;
         Writable.IsChecked = CurrentTask?.IsReview != true;
         SwitchDraft(); RenderConversation(); RenderChatTabs(); ShowChatBrowser(); UpdateShellState();
     }
     private void Writable_Click(object sender, RoutedEventArgs e)
     { if (CurrentTask is { } task) { Writable.IsChecked = true; task.WritablePreference = true; desk.Save(); } }
-    private bool CanSubmit() => !connectingCompany && (CurrentTask == null || !CurrentTask.Archived)
-        && (CurrentTask == null || !DeskController.IsRunning(CurrentTask) || CurrentTask.Status is "실행 중" or "계속 실행 대기");
+    private bool PendingModelSwitchWhileRunning()
+    {
+        var choice = Model.SelectedItem as string ?? "";
+        if (!desk.State.Tasks.Any(DeskController.IsRunning)) return false;
+        if (desk.IsChatGptPickerAction(choice)) return true;
+        var registered = desk.FindRegisteredModelChoice(choice) ??
+            (desk.State.Provider.Mode == ConnectionMode.CompanyApi ? desk.FindModelChoice(choice) : null);
+        if (registered != null && desk.ActiveModelConnection?.Id != registered.Id) return true;
+        return CurrentTask is { Model.Length: > 0 } task && DeskController.IsRunning(task) &&
+            choice.Length > 0 && task.Model != desk.DeploymentForChoice(choice);
+    }
+    private bool CanSubmit() => !connectingCompany && !PendingModelSwitchWhileRunning() &&
+        (CurrentTask == null || !CurrentTask.Archived) &&
+        (CurrentTask == null || !DeskController.IsRunning(CurrentTask) || CurrentTask.Status is "실행 중" or "계속 실행 대기");
     private async Task Guard(Func<Task> action, string operation = "ui-action", bool showDialog = true)
     {
         try { await action(); }
@@ -355,7 +366,7 @@ public partial class MainWindow : Window
 
     private async void Start_Click(object sender, RoutedEventArgs e) => await Guard(async () =>
     {
-        if (connectingCompany) return;
+        if (!CanSubmit()) return;
         if (string.IsNullOrWhiteSpace(Prompt.Text)) { if (pendingImages.Count + pendingFiles.Count == 0) { Footer.Text = "질문을 입력하세요."; Prompt.Focus(); return; } Prompt.Text = "첨부한 이미지와 파일을 확인하고 내용을 설명해 주세요."; }
         if (CurrentProject == null) { Footer.Text = "질문을 실행할 프로젝트 폴더를 선택하세요."; await RegisterProjectAsync(); if (CurrentProject == null) return; }
         var choice = Model.SelectedItem as string ?? "";
@@ -376,6 +387,8 @@ public partial class MainWindow : Window
             if (desk.HasPendingModel || (!desk.SubscriptionReady && !desk.CanConnectCompany)) return;
         }
         var prompt = Prompt.Text; var task = CurrentTask;
+        var usePlan = ContinueUntilComplete.IsChecked == true &&
+            !(pendingImages.Count + pendingFiles.Count + pendingSkills.Count == 0 && DeskController.IsPlainConversation(prompt));
         if (task == null) { NewTask_Click(this, new RoutedEventArgs()); task = CurrentTask ?? throw new Hermes.Core.HermesException("프로젝트를 선택하세요."); }
         var project = CurrentProject!;
         var images = pendingImages.ToList();
@@ -415,7 +428,7 @@ public partial class MainWindow : Window
             return;
         }
         SetInitialConversationTitle(task, prompt);
-        await desk.StartAsync(task, prompt, chosenModel, writable, images, skills: skills, effort: effort, files: files, continueUntilComplete: true, requirePlan: true);
+        await desk.StartAsync(task, prompt, chosenModel, writable, images, skills: skills, effort: effort, files: files, continueUntilComplete: usePlan, requirePlan: usePlan);
         CompleteSubmittedDraft(task, prompt, images, files, skills);
     });
 

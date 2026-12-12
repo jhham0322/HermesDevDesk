@@ -71,6 +71,13 @@ internal static class ContinuationQueueTests
         End(planned, "turn-required-plan");
         check(required.State == "완료" && File.ReadAllText(Path.Combine(records, "작업내역.txt")).Contains("상태: 완료"), "all checked items close the task without a second verification call");
 
+        check(new[] {"너는 누구냐", "너는 누구야?", "어떤 모델인가요?", "Who are you?"}.All(DeskController.IsPlainConversation) &&
+            !DeskController.IsPlainConversation("너는 누구냐? 그리고 설정을 수정해줘") &&
+            !DeskController.IsPlainConversation("README 수정해줘"), "Identity and greetings use one conversational turn; work requests still use planning");
+        check(TranscriptPresentation.IsInternalStageNotice(TranscriptPresentation.Host("분석", "단계 실행 시작 · 3라운드")) &&
+            !TranscriptPresentation.IsInternalStageNotice(TranscriptPresentation.Host("입력 필요", "단계 실행 시작 · 공급자에서 요청을 거부함")) &&
+            !TranscriptPresentation.IsInternalStageNotice(new("에이전트", "다음 행동: 미완료 범위만 이어서 실행. 라운드 2", DateTime.UtcNow)),
+            "Only internal stage chatter is filtered; meaningful responses and errors are not");
         check(DeskController.IsQuickAnswer("출력 토큰의 의미를 설명해줘") &&
               !DeskController.IsQuickAnswer("출력 토큰의 의미를 설명해줘. 그리고 설정을 수정해줘") &&
               !DeskController.IsQuickAnswer("BrowserPanel.cs를 수정하고 테스트해줘"),

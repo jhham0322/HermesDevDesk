@@ -12,17 +12,31 @@ public partial class MainWindow
     {
         int probes = 0, generations = 0, models = 0, unexpectedRoutes = 0; var guideRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         bool imageSent = false, fileSent = false, drmSkillSent = false, followupFileSent = false;
+        bool oneTurnLocalSent = false;
+        const string localModel = "qn4_5080";
         await using var server = new LoopbackHttp(async (request, stream, ct) =>
         {
             if (request.Path.EndsWith("/models")) models++;
-            if (request.Path != "/v1/responses") { unexpectedRoutes++; await LoopbackHttp.Reply(stream, 404, "application/json", "{}", ct); return; }
+            if (request.Path is not ("/v1/responses" or "/v1/chat/completions")) { unexpectedRoutes++; await LoopbackHttp.Reply(stream, 404, "application/json", "{}", ct); return; }
             using var body = JsonDocument.Parse(request.Body);
-            if (body.RootElement.Text("model") != "gpt-6-luna") throw new IOException("Wrong relay model");
+            var modelReceived = body.RootElement.Text("model");
+            if (request.Path == "/v1/chat/completions")
+            {
+                var wire = JsonSerializer.Serialize(body.RootElement, new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+                oneTurnLocalSent = modelReceived == localModel && !request.Headers.ContainsKey("Authorization") &&
+                    wire.Contains("너는 누구냐", StringComparison.Ordinal) &&
+                    !wire.Contains("\"name\":\"hermes_task\"", StringComparison.Ordinal);
+                generations++;
+                await LoopbackHttp.Reply(stream, 200, "application/json", JsonSerializer.Serialize(new { id = "local-owned", model = localModel,
+                    choices = new[] { new { message = new { role = "assistant", content = "OWNED_LOCAL_SINGLE_TURN_OK" }, finish_reason = "stop" } } }), ct);
+                return;
+            }
+            if (modelReceived != "gpt-6-luna") throw new IOException("Wrong relay model");
             bool probe = body.RootElement.Property("max_output_tokens")?.GetInt32() == 1;
             if (probe) probes++; else { generations++; imageSent |= body.RootElement.GetRawText().Contains("data:image/png;base64,"); fileSent |= body.RootElement.GetRawText().Contains("UI_SEND_FILE_087"); followupFileSent |= generations == 2 && body.RootElement.GetRawText().Contains("UI_SEND_FILE_087"); drmSkillSent |= body.RootElement.GetRawText().Contains("HERMES_TEST_AUTHORIZED_DRM"); }
             if (!probe && generations == 2) await guideRelease.Task.WaitAsync(TimeSpan.FromSeconds(20), ct);
             JsonObject Message(string text) => new() { ["id"] = "msg_owned_" + (probes + generations), ["type"] = "message", ["role"] = "assistant", ["status"] = "completed", ["phase"] = "final_answer", ["content"] = new JsonArray(new JsonObject { ["type"] = "output_text", ["text"] = text, ["annotations"] = new JsonArray() }) };
-            var response = new JsonObject { ["id"] = "resp_owned_" + (probes + generations), ["object"] = "response", ["model"] = "gpt-6-luna", ["status"] = "completed", ["created_at"] = 1,
+            var response = new JsonObject { ["id"] = "resp_owned_" + (probes + generations), ["object"] = "response", ["model"] = modelReceived, ["status"] = "completed", ["created_at"] = 1,
                 ["output"] = new JsonArray(probe ? Message("OK") : Message("OWNED_RELAY_SEND_OK")) };
             await LoopbackHttp.Reply(stream, 200, "application/json", response.ToJsonString(), ct);
         });
@@ -89,6 +103,36 @@ public partial class MainWindow
         while (DateTime.UtcNow < until && (generations < 2 || !desk.State.Tasks.Any(t => t.Status == "완료")))
             await Task.Delay(50);
         if (!followupFileSent || generations != 2 || probes != 0 || CompactRunningStatus.IsVisible) throw new IOException("Follow-up did not receive same-chat attachment content");
-        File.WriteAllText(Path.Combine(data, "relay-send-report.json"), JsonSerializer.Serialize(new { passed = true, exactModel = "gpt-6-luna", probes, generations, models, unexpectedRoutes, noExistingTask = true, missingUsageSupported = true, actualOfficialEngine = true, imageSent, fileSent, drmSkillSent, followupFileSent, attachmentOnlySend = true, compactComposerLayoutAndSend = true, programmaticWpfButton = true, engineConnectSentNoRequests = true, realCompanyRequests = false }));
+        var candidate = desk.SaveModelConnection(new() { Endpoint = server.BaseUri.AbsoluteUri.TrimEnd('/') + "/v1",
+            Deployment = localModel, Protocol = ProviderProtocol.GatewayChatCompletions, Authentication = ProviderAuth.None, UseAdvancedSettings = true }, null, alias: "QN 4 · 5080");
+        desk.Configure(new() { Mode = ConnectionMode.ExistingChatGptCli, OAuthAccountId = "synthetic-stale-account",
+            Endpoint = "", Deployment = "unused-cloud-model" });
+        var failed = CurrentTask ?? throw new IOException("Expected an existing chat");
+        failed.Status = "승인 대기"; Refresh();
+        Model.SelectedItem = desk.RegisteredModelChoice(candidate);
+        Check(!StartButton.IsEnabled, "Must not send a registered-model selection to the prior active provider");
+        failed.Status = "실패";
+        // Re-render status like turn/completed and select the registered model from the visible composer.
+        Refresh(); Model.SelectedItem = desk.RegisteredModelChoice(candidate);
+        Check(StartButton.IsEnabled, "Registered no-auth model selection must be sendable after a prior failure");
+        ContinueUntilComplete.IsChecked = false; Refresh();
+        Check(ContinueUntilComplete.IsEnabled && ContinueUntilComplete.IsChecked == false, "Refresh must preserve the optional direct-send mode");
+        ContinueUntilComplete.IsChecked = true;  // Even planned mode must not add steps to a simple chat.
+        Toggle(); // Expanded composer
+        var priorProcesses = desk.Processes.Count;
+        var priorTranscript = failed.Transcript.Count;
+        Prompt.Text = "너는 누구냐";
+        StartButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        until = DateTime.UtcNow.AddSeconds(25);
+        while (DateTime.UtcNow < until && (generations < 3 || failed.Status != "완료")) await Task.Delay(50);
+        Check(oneTurnLocalSent && generations == 3 && failed.Status == "완료" && desk.State.Provider.Deployment == localModel &&
+            desk.Processes.Count == priorProcesses && failed.Transcript.Any(e => e.Text == "OWNED_LOCAL_SINGLE_TURN_OK"), "Registered model must answer once without auth, planning or the old cloud provider");
+        Check(!failed.Transcript.Skip(priorTranscript).Any(TranscriptPresentation.IsInternalStageNotice) &&
+            !ConversationEntries().Any(TranscriptPresentation.IsInternalStageNotice) && failed.Transcript.Any(TranscriptPresentation.IsInternalStageNotice),
+            "Direct chat adds no stage text; ordinary view hides previous internal stage text but preserves the full record");
+        var error = new TranscriptEntry("오류", "합성 공급자 오류", DateTime.UtcNow);
+        failed.Transcript.Add(error);
+        Check(ConversationEntries().Contains(error), "Default view retains model/provider errors");
+        File.WriteAllText(Path.Combine(data, "relay-send-report.json"), JsonSerializer.Serialize(new { passed = true, exactModel = "gpt-6-luna", probes, generations, models, unexpectedRoutes, noExistingTask = true, missingUsageSupported = true, actualOfficialEngine = true, imageSent, fileSent, drmSkillSent, followupFileSent, attachmentOnlySend = true, compactComposerLayoutAndSend = true, programmaticWpfButton = true, engineConnectSentNoRequests = true, realCompanyRequests = false, registeredModelAfterFailure = oneTurnLocalSent, plainChatOneTurn = true, stageNoiseHidden = true }));
     }
 }
