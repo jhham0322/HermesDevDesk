@@ -1,6 +1,8 @@
 # Hermes DevDesk
 
-**[⬇ Hermes DevDesk 최신 설치본 v0.8.85 다운로드 (Windows x64)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.85/HermesDevDesk-0.8.85-win-x64-Setup.exe)**
+**[⬇ Hermes DevDesk 최신 설치본 v0.8.86 다운로드 (Windows x64)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.86/HermesDevDesk-0.8.86-win-x64-Setup.exe)**
+
+**0.8.86 자동 업데이트:** 이번 버전은 수동 설치하세요. 이후 업데이트는 서명을 확인해 내려받으며, 업데이트 확인 메뉴에서 자동 설치를 켜면 작업 중이 아닐 때 정상 종료 후 설치합니다. [자동 업데이트 안내](../docs/automatic-updates.md)
 
 **0.8.85 Qwen/Ollama 자동 시작:** 등록 모델 설정에서 자동 시작을 켜고 채팅에 지정하면 첫 메시지를 보낼 때만 준비를 확인해 시작합니다. 앱 실행이나 채팅을 여는 것만으로는 켜지지 않습니다. [설정 안내](../docs/local-model-autostart.md)
 
@@ -18,7 +20,7 @@ Hermes DevDesk는 Windows에서 프로젝트와 AI 작업 대화를 관리하는
 
 | 프로그램 | 최신 버전 | 다운로드 |
 | --- | --- | --- |
-| Hermes DevDesk | **0.8.85** | [Windows x64 설치 파일](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.85/HermesDevDesk-0.8.85-win-x64-Setup.exe) · [릴리스 정보](https://github.com/jhham0322/HermesDevDesk/releases/tag/v0.8.85) |
+| Hermes DevDesk | **0.8.86** | [Windows x64 설치 파일](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.86/HermesDevDesk-0.8.86-win-x64-Setup.exe) · [릴리스 정보](https://github.com/jhham0322/HermesDevDesk/releases/tag/v0.8.86) |
 | 푸셔 (Pusher) | **1.2.12** | [SelectiveGitPush-1.2.12-win-x64-Setup.exe](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/SelectiveGitPush-1.2.12-win-x64-Setup.exe) · [이전 1.2.10](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/SelectiveGitPush-1.2.10-win-x64-Setup.exe) · [이전 1.2.8](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/SelectiveGitPush-1.2.8-win-x64-Setup.exe) |
 | SSO 요청 비교기 | **1.0.0** | [Windows 설치 파일](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/downloads/SsoRequestCheck-1.0.0-Windows-Setup.exe) |
 | API 테스트 데스크 | **1.0.5** | [ApiTestDesk-1.0.5-win-x64-Setup.exe](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/downloads/ApiTestDesk-1.0.5-win-x64-Setup.exe) |

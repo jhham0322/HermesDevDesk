@@ -1,6 +1,8 @@
-# Hermes DevDesk 0.8.85
+# Hermes DevDesk 0.8.86
 
-## [⬇ 최신 Windows 설치본 다운로드 · v0.8.85 (64비트)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.85/HermesDevDesk-0.8.85-win-x64-Setup.exe)
+## [⬇ 최신 Windows 설치본 다운로드 · v0.8.86 (64비트)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.86/HermesDevDesk-0.8.86-win-x64-Setup.exe)
+
+**0.8.86 자동 업데이트:** 이번 버전은 수동 설치하세요. 이후 업데이트는 서명을 확인해 내려받으며, 업데이트 확인 메뉴에서 자동 설치를 켜면 작업 중이 아닐 때 정상 종료 후 설치합니다. [자동 업데이트 안내](docs/automatic-updates.md)
 
 **0.8.85 Qwen/Ollama 자동 시작:** 등록 모델 설정에서 자동 시작을 켜고 채팅에 지정하면 첫 메시지를 보낼 때만 준비를 확인해 시작합니다. 앱 실행이나 채팅을 여는 것만으로는 켜지지 않습니다. [설정 안내](docs/local-model-autostart.md)
 
