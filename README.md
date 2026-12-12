@@ -1,6 +1,8 @@
-# Hermes DevDesk 0.8.82
+# Hermes DevDesk 0.8.83
 
-## [⬇ 최신 Windows 설치본 다운로드 · v0.8.82 (64비트)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.82/HermesDevDesk-0.8.82-win-x64-Setup.exe)
+## [⬇ 최신 Windows 설치본 다운로드 · v0.8.83 (64비트)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.83/HermesDevDesk-0.8.83-win-x64-Setup.exe)
+
+**0.8.83 대화와 전송:** 간단한 인사·모델 질문은 계획 없이 한 번만 보내고, 내부 단계와 라운드 안내는 기본 대화 화면에서 숨깁니다. 실패한 채팅에서도 등록 모델을 선택하면 전송 상태를 새로 반영합니다.
 
 **0.8.82 모델 선택:** ChatGPT 계정이 제공하는 모델과 지원 추론 수준을 선택할 수 있습니다. 별도로 저장한 로컬·API 모델은 작업창의 ‘등록 모델’에서 선택하세요.
 
