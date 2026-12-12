@@ -1,6 +1,8 @@
-# Hermes DevDesk 0.8.80
+# Hermes DevDesk 0.8.81
 
-## [⬇ 최신 Windows 설치본 다운로드 · v0.8.80 (64비트)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.80/HermesDevDesk-0.8.80-win-x64-Setup.exe)
+## [⬇ 최신 Windows 설치본 다운로드 · v0.8.81 (64비트)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.81/HermesDevDesk-0.8.81-win-x64-Setup.exe)
+
+**0.8.81 로컬 AI 연결:** 연결 설정에서 Ollama 또는 LM Studio 주소를 고르거나 사설 서버 주소를 입력하고, 모델 목록을 불러와 저장하세요. 이미 실행 중인 OpenAI 호환 서버를 사용합니다.
 
 원격 브랜치 파일 제거·이전 버전 복원 추가 · [최신 릴리스와 변경 사항](https://github.com/jhham0322/HermesDevDesk/releases/latest)
 
