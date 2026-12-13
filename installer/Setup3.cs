@@ -146,10 +146,12 @@ internal static class Setup
         File.WriteAllText(Assembly.GetExecutingAssembly().Location+".result.txt","OK "+Version+"\nPrevious app preserved at "+installedBackup);
         if(restart) {
             try { restartApp(target,Version); }
-            catch(Exception e) when(e is IOException||e is System.ComponentModel.Win32Exception) {
-                File.AppendAllText(Assembly.GetExecutingAssembly().Location+".result.txt","\nUpdated successfully but relaunch failed: "+e.Message);
-            }
+            catch(IOException e) { RecordRestartFailure(e); }
+            catch(System.ComponentModel.Win32Exception e) { RecordRestartFailure(e); }
         }
+    }
+    static void RecordRestartFailure(Exception error) {
+        File.AppendAllText(Assembly.GetExecutingAssembly().Location+".result.txt","\nUpdated successfully but relaunch failed: "+error.Message);
     }
     static string RestartExecutable(string target,string version) {
         var app=FilePath(target,"HermesDevDesk.exe");
