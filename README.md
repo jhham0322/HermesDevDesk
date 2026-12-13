@@ -1,6 +1,8 @@
 # Hermes DevDesk 0.8.86
 
-## [⬇ 최신 Windows 설치본 다운로드 · v0.8.86 (64비트)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.86/HermesDevDesk-0.8.86-win-x64-Setup.exe)
+## [⬇ 최신 Windows 설치본 다운로드 · v0.8.87 (64비트)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.87/HermesDevDesk-0.8.87-win-x64-Setup.exe)
+
+**0.8.87 내 Dot 열기:** 데브데스크의 버튼이 기본 브라우저에서 공식 ChatGPT Dot을 엽니다. 채팅과 통화는 ChatGPT에서 진행됩니다.
 
 **0.8.86 자동 업데이트:** 이번 버전은 수동 설치하세요. 이후 업데이트는 서명을 확인해 내려받으며, 업데이트 확인 메뉴에서 자동 설치를 켜면 작업 중이 아닐 때 정상 종료 후 설치합니다. [자동 업데이트 안내](docs/automatic-updates.md)
 
