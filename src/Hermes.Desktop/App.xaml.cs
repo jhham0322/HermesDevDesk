@@ -126,7 +126,7 @@ public partial class App : Application
                 window.Show();
                 window.Dispatcher.BeginInvoke(async () =>
                 {
-                    try { await OpenAiImageApiWindow.RunSmokeAsync(data); await window.ShutdownController(); Shutdown(0); }
+                    try { await OpenAiImageApiWindow.RunSmokeAsync(data, window); await window.ShutdownController(); Shutdown(0); }
                     catch (Exception ex) { File.WriteAllText(Path.Combine(data,"image-api-smoke-error.txt"),ex.ToString()); await window.ShutdownController(); Shutdown(1); }
                 });
             }

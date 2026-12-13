@@ -25,7 +25,7 @@ internal sealed class OpenAiImageApiWindow : Window
     private string? originalPath;
     private byte[]? result;
     private bool busy;
-    public OpenAiImageApiWindow(string directory, Func<string,string,string,string,byte[]?,string?,Task<byte[]>>? sender = null, Func<bool>? confirmForTest = null)
+    public OpenAiImageApiWindow(string directory, Func<string,string,string,string,byte[]?,string?,Task<byte[]>>? sender = null, Func<bool>? confirmForTest = null, Action<byte[]>? attachToChat = null)
     {
         store = new(Path.Combine(directory, "secrets", "openai-images"));
         send = sender ?? OpenAiImageRequest.SendAsync;
@@ -94,6 +94,16 @@ internal sealed class OpenAiImageApiWindow : Window
             finally { busy = false; run.IsEnabled = true; }
         };
         panel.Children.Add(preview); panel.Children.Add(saveImage);
+        if (attachToChat is not null)
+        {
+            var attach = Add("채팅에 이미지 첨부", () =>
+            {
+                if (busy || result is not { } bytes) return;
+                try { attachToChat(bytes); result = null; saveImage.IsEnabled = false; status.Text = "채팅에 PNG를 첨부했습니다."; }
+                catch (Exception) { status.Text = "채팅에 PNG를 첨부하지 못했습니다. 프로젝트와 대화를 확인해 주세요."; }
+            });
+            attach.SetBinding(IsEnabledProperty, new System.Windows.Data.Binding("IsEnabled") { Source = saveImage });
+        }
         saveImage.Click += (_,_) =>
         {
             if (result is not { } png) return;
@@ -104,7 +114,7 @@ internal sealed class OpenAiImageApiWindow : Window
         Closing += (_,e) => { if (busy) e.Cancel = true; };
         Closed += (_,_) => key.Clear();
     }
-    internal static async Task RunSmokeAsync(string data)
+    internal static async Task RunSmokeAsync(string data, MainWindow main)
     {
         // Synthetic credentials and an in-process HTTP handler only. No network.
         const string fixtureKey = "sk-hermes-test-00000000";
@@ -125,7 +135,10 @@ internal sealed class OpenAiImageApiWindow : Window
             if (requests == 2 && (request.RequestUri.AbsolutePath != "/v1/images/edits" || !body.Contains("3840x2160") || !body.Contains("input.png"))) throw new InvalidOperationException("Edit request incorrect.");
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new { data = new[] { new { b64_json = Convert.ToBase64String(expected) } } }) };
         }));
-        var window = new OpenAiImageApiWindow(data, (k,p,s,q,o,e) => OpenAiImageRequest.SendAsync(client,k,p,s,q,o,e), () => allow);
+        var projectRoot = Path.Combine(data, "image-chat-project");
+        Directory.CreateDirectory(projectRoot);
+        var (project, chat, other) = main.NewImageSmokeChats(projectRoot);
+        var window = new OpenAiImageApiWindow(data, (k,p,s,q,o,e) => OpenAiImageRequest.SendAsync(client,k,p,s,q,o,e), () => allow, png => main.AttachProviderImage(project, chat, png));
         var panel = (StackPanel)((ScrollViewer)window.Content).Content;
         Button ButtonByLabel(string label) => panel.Children.OfType<Button>().Single(x => Equals(x.Content,label));
         static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -145,6 +158,11 @@ internal sealed class OpenAiImageApiWindow : Window
             Click(ButtonByLabel("이미지 1장 요청…"));
             for (int i = 0; i < 100 && window.busy; i++) await Task.Delay(20);
             Check(requests == 1 && window.preview.Source is BitmapSource && window.saveImage.IsEnabled, "Accepted generation did not render.");
+            Click(ButtonByLabel("채팅에 이미지 첨부"));
+            Click(ButtonByLabel("채팅에 이미지 첨부"));
+            var message = chat.Transcript.Single(e => e.Stage == "완료");
+            Check(other.Transcript.Count == 0 && InlineChatImages.FromLine(projectRoot, message.Text) != null &&
+                Directory.GetFiles(projectRoot, "*.png").Length == 1, "Verified PNG did not attach exactly once to its original chat.");
             var edited = await OpenAiImageRequest.SendAsync(client,window.store.ReadOwnKey(),"fixture edit","3840x2160","high",expected,".png");
             Check(edited.SequenceEqual(expected) && requests == 2, "Multipart edit test failed.");
             using var denied = new HttpClient(new Stub((_,_) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized) { Content = new StringContent(fixtureKey) })));
