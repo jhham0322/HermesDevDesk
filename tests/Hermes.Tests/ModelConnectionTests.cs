@@ -38,6 +38,18 @@ internal static class ModelConnectionTests
         check(requests.Select(r => r.Model).SequenceEqual(new[] { "alpha", "beta", "alpha" }), "actual upstream body uses the selected model each time");
         check(requests.Select(r => r.Auth).SequenceEqual(new[] { "Bearer " + tokenA, "Bearer " + tokenB, "Bearer " + tokenA }), "each server receives only its model token");
         check(requests.All(r => r.Path == "/v1/messages"), "base and full Claude URLs resolve without duplicate suffix");
+        var legacy = desk.State.ModelConnections.Single(c => c.Settings.Deployment == "beta");
+        var legacyId = Guid.ParseExact(legacy.Id, "N").ToString("D");
+        Directory.Move(Path.Combine(directory, "secrets", "models", legacy.Id), Path.Combine(directory, "secrets", "models", legacyId));
+        legacy.Id = legacyId;
+        check(desk.SelectModelForNewRequest(desk.ModelChoice(legacyId, "beta")) && desk.KeyStore.ReadOwnKey() == tokenB,
+            "hyphenated legacy ID selects the same model and reads only its existing protected credential");
+        check(desk.SelectModelConnection("alpha") && desk.KeyStore.ReadOwnKey() == tokenA, "legacy switch does not alter the other credential");
+        var previous = legacy.Id;
+        legacy.Id = "../outside";
+        try { desk.SelectModelConnection("beta"); throw new Exception("unsafe connection ID accepted"); }
+        catch (HermesException) { check(true, "non-GUID connection IDs remain rejected"); }
+        finally { legacy.Id = previous; }
         var exported = desk.ExportModelConnections();
         check(!File.ReadAllText(Path.Combine(directory, "state.json")).Contains(tokenA), "state JSON excludes plaintext model tokens");
         await using var imported = new DeskController(Path.Combine(root, "imported-models"));

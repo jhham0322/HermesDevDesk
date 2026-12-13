@@ -33,7 +33,7 @@ public sealed partial class DeskController
     }
     private ProtectedKeyStore ConnectionKey(ModelConnection connection)
     {
-        if (!Guid.TryParseExact(connection.Id, "N", out _)) throw new HermesException("모델 설정 ID가 올바르지 않습니다.");
+        if (!Guid.TryParseExact(connection.Id, "N", out _) && !Guid.TryParseExact(connection.Id, "D", out _)) throw new HermesException("모델 설정 ID가 올바르지 않습니다.");
         return new(Path.Combine(DataDirectory, "secrets", "models", connection.Id));
     }
     private static ProviderSettings CopySettings(ProviderSettings settings) => JsonSerializer.Deserialize<ProviderSettings>(JsonSerializer.Serialize(settings))!;
