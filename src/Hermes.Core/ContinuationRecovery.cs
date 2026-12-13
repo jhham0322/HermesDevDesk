@@ -6,6 +6,7 @@ public sealed partial class DeskController
     private static string ExternalStopReason(JsonElement turn)
     {
         if (turn.Property("error") is not { ValueKind: JsonValueKind.Object } error) return "";
+        if (ProviderErrors.IsContextLimitMessage(error.GetRawText())) return "";
         var text = Regex.Replace(error.GetRawText(), @"([a-z])([A-Z])", "$1_$2", RegexOptions.None, TimeSpan.FromMilliseconds(100)).Replace(' ', '_');
         if (Regex.IsMatch(text, "insufficient_quota|usage_limit|rate_limit|rate.limit|quota|billing|payment|unauthorized|forbidden|permission.denied|authentication|login.required|HTTP.?[ :]*(401|402|403|429)|too.many.requests|context.length.exceeded|token.limit", RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(100)))
             return "공급자/인증/권한/문맥의 실제 제한: " + ProviderErrors.ReadableMessage(error.Text("message"));

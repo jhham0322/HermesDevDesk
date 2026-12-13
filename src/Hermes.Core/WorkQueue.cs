@@ -186,6 +186,12 @@ public sealed partial class DeskController
         var selected = p.Items.SingleOrDefault(i => i.Id == args.Text("itemId")) ?? throw new HermesException("작업 항목 ID를 확인하세요.");
         if (selected.State == "verified") return "이미 검증 완료된 항목입니다. 부작용을 다시 실행하지 마세요. " + selected.Verification;
         if (selected.Terminal) throw new HermesException("취소·대체된 항목은 실행할 수 없습니다.");
+        if (selected.State == "pending" && action is "start_item" or "verify_item")
+        {
+            var waitingOn = selected.DependsOn.Where(id => !p.Items.Any(item => item.Id == id && item.State == "verified")).ToArray();
+            if (waitingOn.Length != 0)
+                return $"작업 대기: {string.Join(", ", waitingOn)} 먼저 완료해야 {selected.Id} 항목을 실행하거나 검증할 수 있습니다. 상태는 변경하지 않았습니다.";
+        }
         if (action == "start_item")
         {
             if (WorkQueue.Next(p)?.Id != selected.Id) throw new HermesException("현재 실행 가능한 우선 항목·의존관계를 확인하세요.");

@@ -833,7 +833,7 @@ public sealed partial class DeskController : IAsyncDisposable
 
     private bool HasUpstreamFailure(WorkItem task, string? turnId) =>
         !string.IsNullOrEmpty(turnId) && State.Usage.Any(u => u.TaskId == task.Id && u.TurnId == turnId &&
-            u.FailureKind is "response_upstream_transport" or "response_upstream_unavailable");
+            u.FailureKind is "response_upstream_transport" or "response_upstream_unavailable" or "response_context_limit");
 
     private static void Append(WorkItem task, string kind, string delta)
     {

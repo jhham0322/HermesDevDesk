@@ -107,12 +107,13 @@ public partial class MainWindow
             // Unphased provider replies may be real answers. Hide only an intermediate message
             // that is superseded by a known final answer in the same turn.
             var answeredTurns = new HashSet<string>(StringComparer.Ordinal);
-            return entries.AsEnumerable().Reverse().Where(entry =>
+            var visible = entries.AsEnumerable().Reverse().Where(entry =>
             {
                 if (entry.Kind == "에이전트" && entry.Stage == "완료" && entry.TurnId.Length != 0) answeredTurns.Add(entry.TurnId);
                 return IsConversationEntryVisible(entry) && !(entry.Kind == "에이전트" && entry.Stage == "중간보고"
                     && entry.TurnId.Length != 0 && answeredTurns.Contains(entry.TurnId));
             }).Reverse().ToList();
+            return ConversationDiagnostics.Clean(visible);
         }
         return desk.State.Desktop.ShowProgressSummaries && desk.State.Desktop.ShowHermesToolMessages && !entries.Any(e => IsLegacyOutputLimitNotice(e) || TranscriptPresentation.IsInternalStageNotice(e))
             ? entries : entries.Where(IsConversationEntryVisible).ToList();
@@ -325,7 +326,20 @@ public partial class MainWindow
             { live.Text = entry.Text; if (livePanel.Children[0] is TextBlock liveLabel) liveLabel.Text = TranscriptPresentation.Label(entry); renderedEntries[position] = entry; continue; }
             UIElement view;
             var isError = ProgressMessages.IsErrorDetail(entry);
-            if (!isError && entry.Kind is "사용자" or "에이전트" or "에이전트 스트림")
+            if (entry.Kind == "채팅 진단 요약")
+            {
+                var summary = new StackPanel { Margin = new Thickness(0, 6, 0, 14) };
+                summary.Children.Add(new TextBlock { Text = entry.Text, TextWrapping = TextWrapping.Wrap, FontSize = ChatFont(14) });
+                var details = new Button { Content = "작업 세부정보 보기", HorizontalAlignment = HorizontalAlignment.Left };
+                details.Click += (_, _) =>
+                {
+                    ShowProgressSummaries.IsChecked = true;
+                    ShowProgressSummaries_Click(ShowProgressSummaries, new RoutedEventArgs());
+                };
+                summary.Children.Add(details);
+                view = summary;
+            }
+            else if (!isError && entry.Kind is "사용자" or "에이전트" or "에이전트 스트림")
             {
                 UIElement content = entry.Kind == "에이전트 스트림" ? new TextBox { Text = entry.Text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = ChatFont(18), BorderThickness = new Thickness(0), Padding = new Thickness(0), Background = Brushes.Transparent } : Markdown(entry.Text, entry.Kind == "에이전트" && entry.Stage == "완료" ? CurrentProject?.Root : null);
                 var labeled = new StackPanel(); if (entry.Kind != "사용자" && desk.State.Desktop.ShowProgressSummaries) labeled.Children.Add(new TextBlock { Text = TranscriptPresentation.Label(entry), Foreground = Brush("Muted"), FontSize = ChatFont(12), Margin = new Thickness(0, 0, 0, 6) }); labeled.Children.Add(content);

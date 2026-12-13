@@ -121,6 +121,19 @@ public sealed partial class DeskController
 
         if (process.State == "종료 중") { EndProcess(task, "종료됨", "사용자가 프로세스를 종료했습니다."); task.Status = "중단됨"; return; }
         if (status == "interrupted") { EndProcess(task, "종료됨", "사용자 또는 엔진이 실행을 중단했습니다."); return; }
+        if (process.BlockKind == "response_context_limit" ||
+            turn.Property("error") is { ValueKind: JsonValueKind.Object } overflow && ProviderErrors.IsContextLimitMessage(overflow.GetRawText()))
+        {
+            process.Decision = null;
+            process.BlockKind = "response_context_limit";
+            process.Checkpoint = WorkQueue.Summary(process);
+            EndProcess(task, "대화 길이 한도", ProviderErrors.ContextLimitStatus);
+            task.Status = "대화 길이 한도";
+            if (!task.Transcript.Any(e => e.TurnId == turn.Text("id") && ProviderErrors.IsContextLimitMessage(e.Text)))
+                task.Transcript.Add(TranscriptPresentation.Host("입력 필요", "[MODEL_CONTEXT_LIMIT] " + ProviderErrors.ContextLimitStatus, turn.Text("id")));
+            Save();
+            return;
+        }
         if (process.BlockKind == "response_output_limit")
         {
             process.Decision = null;

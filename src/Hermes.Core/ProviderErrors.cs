@@ -5,6 +5,13 @@ public static class ProviderErrors
 {
     public const string OutputLimitStatus = "답변을 여기까지 저장했습니다. 프로세스에서 이어서 실행할 수 있습니다.";
 
+    public const string ContextLimitStatus = "대화와 작업 기록이 모델의 입력 한도를 넘었습니다. 같은 요청을 자동으로 반복하지 않았습니다. 새 채팅에서 필요한 내용만 골라 보내세요.";
+    public static bool IsContextLimitMessage(string value) =>
+        value.Contains("context_length_exceeded", StringComparison.OrdinalIgnoreCase) ||
+        value.Contains("[MODEL_CONTEXT_LIMIT]", StringComparison.OrdinalIgnoreCase) ||
+        value.Contains("request exceeds the context window", StringComparison.OrdinalIgnoreCase) ||
+        value.Contains("prompt is too long", StringComparison.OrdinalIgnoreCase) && value.Contains("maximum context length", StringComparison.OrdinalIgnoreCase);
+
     public static bool IsOutputLimitMessage(string value) =>
         value.Contains("[MODEL_OUTPUT_LIMIT]", StringComparison.OrdinalIgnoreCase) ||
         value.Contains(OutputLimitStatus, StringComparison.Ordinal) ||

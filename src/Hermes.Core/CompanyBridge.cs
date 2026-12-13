@@ -177,7 +177,12 @@ public sealed class CompanyBridge : IAsyncDisposable
                 var serverError = Safety.Redact(Encoding.UTF8.GetString(memory.ToArray()));
                 entry.Status = "failed";
                 entry.Note = serverError.Length == 0 ? $"HTTP {(int)response.StatusCode} {response.ReasonPhrase}" : serverError;
-                if ((int)response.StatusCode is 503 or 529)
+                if (ProviderErrors.IsContextLimitMessage(entry.Note))
+                {
+                    entry.FailureKind = "response_context_limit";
+                    entry.Note = "[MODEL_CONTEXT_LIMIT] " + ProviderErrors.ReadableMessage(entry.Note);
+                }
+                else if ((int)response.StatusCode is 503 or 529)
                 {
                     entry.FailureKind = "response_upstream_unavailable";
                     entry.Note = ResponseInterruption.Message(entry.FailureKind) + " " + ProviderErrors.ReadableMessage(entry.Note);
