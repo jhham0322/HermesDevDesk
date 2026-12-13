@@ -20,7 +20,7 @@ internal static class ContinuationQueueTests
         check(Reject(() => Decide(task, new { action = "complete", verification = "A model claim without planned requirements is insufficient." })), "multiple requirements cannot finish without a host work plan");
         Decide(task, new { action = "plan", items });
         check(process.Items.Count == 26 && process.Items.All(i => i.State == "pending"), "A to Z plan records explicit acceptance dependencies and pending status");
-        check(Reject(() => Decide(task,new {action="start_item",itemId="B"})), "dependency prevents starting B before verified A");
+        check(Decide(task,new {action="start_item",itemId="B"}).StartsWith("작업 대기: A") && process.Items[1].State=="pending", "dependency is reported as waiting and prevents starting B before verified A");
         for (var n=0;n<26;n++)
         {
             var id=((char)('A'+n)).ToString(); Decide(task,new{action="start_item",itemId=id});
