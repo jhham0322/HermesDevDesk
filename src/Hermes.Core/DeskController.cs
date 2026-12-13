@@ -572,7 +572,7 @@ public sealed partial class DeskController : IAsyncDisposable
         task.Writable = writable; task.Status = "시작 중"; task.Updated = DateTime.UtcNow;
         if (startingProcess?.RequirePlan == true) SaveCheckpoint(startingProcess); else Save();
         task.PreferredLocalConnectionId = ActiveModelConnection is { LocalLauncher: not null } local ? local.Id : null;
-        task.Model = model; task.ModelConnectionId = ActiveModelConnection?.Id; task.ProviderFingerprint = connectedFingerprint; company?.BeginTask(task.Id, model, textOnly);
+        task.Model = model; task.ModelConnectionId = ActiveModelConnection?.Id; task.ProviderFingerprint = connectedFingerprint; company?.BeginTask(task.Id, model, textOnly, structuredWork: startingProcess?.RequirePlan == true);
         try
         {
             if (task.ThreadId == null || !loadedThreads.Contains(task.ThreadId))

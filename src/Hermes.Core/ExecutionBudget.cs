@@ -82,7 +82,7 @@ public sealed partial class DeskController
         if (IsRunning(task)) throw new HermesException("이미 실행 중입니다.");
         // A new bounded stage preserves transcript, files and model/provider checks.
         if (Engine == null || !SubscriptionReady || task.ProviderFingerprint != connectedFingerprint || connectedFingerprint != State.Provider.Fingerprint || task.ThreadId == null) throw new HermesException("같은 모델 연결을 확인한 뒤 재개하세요.");
-        company?.BeginTask(task.Id, task.Model);
+        company?.BeginTask(task.Id, task.Model, structuredWork: previous.RequirePlan);
         if (!loadedThreads.Contains(task.ThreadId))
         {
             var root = Safety.ProjectRoot(Project(task).Root);

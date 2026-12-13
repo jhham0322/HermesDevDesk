@@ -123,10 +123,42 @@ public static class WorkQueue
     public static string Summary(TaskProcess p, int offset = 0)
     {
         var next = Next(p);
-        return JsonSerializer.Serialize(new { offset, itemCount = p.Items.Count, requestCount = p.Requirements.Count, goal = p.Goal[..Math.Min(p.Goal.Length, 8000)], next, completed = p.Items.Where(i => i.State == "verified").Skip(offset).Take(30).Select(i => new { i.Id, i.Verification, i.ArtifactDigest }),
+        // Summary is also persisted as Checkpoint. Never embed a previous snapshot into the new one.
+        return JsonSerializer.Serialize(new { offset, itemCount = p.Items.Count, requestCount = p.Requirements.Count,
+            goal = Excerpt(p.Goal, 4000), next = next == null ? null : NextState(next),
+            completed = p.Items.Where(i => i.State == "verified").Skip(offset).Take(30).Select(VerifiedEvidence),
             remaining = p.Items.Where(i => !i.Terminal).Skip(offset).Take(30).Select(i => new { i.Id, i.Title, i.State, i.DependsOn }),
-            requests = p.Requirements.Skip(offset).Take(20).Select(r => new { r.Id, r.Planned, text = r.Text[..Math.Min(r.Text.Length, 1200)] }),
-            operations = p.Operations.Select(o => new { o.Key, o.ItemId, o.State, result = o.Result[..Math.Min(o.Result.Length, 1000)] }).TakeLast(12), p.BlockKind, p.Checkpoint });
+            requests = p.Requirements.Skip(offset).Take(20).Select(r => new { r.Id, r.Planned, text = Excerpt(r.Text, 800) }),
+            operations = p.Operations.Skip(Math.Max(0, p.Operations.Count - 12)).Select(OperationReference),
+            blocked = new { p.BlockKind, p.BudgetReason }, checkpointRef = p.Id });
+    }
+
+    private static string Excerpt(string text, int limit) => text.Length <= limit ? text : text[..limit] + " [excerpt; full text kept in local history]";
+    private static object NextState(QueuedWork item) => new { item.Id, item.Title, item.State, item.Kind, item.Acceptance, item.ExpectedOutput, item.DependsOn, item.Artifacts };
+    private static object VerifiedEvidence(QueuedWork item) => new { item.Id, item.EvidenceId, verification = Excerpt(item.Verification, 600), item.ArtifactDigest };
+    private static object OperationReference(OperationReceipt operation) =>
+        new { operation.Key, operation.ItemId, operation.State, operation.MethodDigest, operation.ExitCode, operation.ResultReceived, operation.RecordingPending };
+
+    internal static string ContinuationSummary(TaskProcess process)
+    {
+        var next = Next(process);
+        var latest = process.Requirements.LastOrDefault();
+        // Exact pending user directions are not replaced by an inferred summary. Existing trusted
+        // instructions are supplied separately by the engine; a checkpoint is not permission.
+        return JsonSerializer.Serialize(new
+        {
+            recordType = "work_checkpoint_v2", checkpointRef = process.Id,
+            originalObjective = latest?.Text == process.Goal ? null : process.Goal,
+            latestUserRequest = latest == null ? null : new { latest.Id, latest.Text },
+            pendingUserRequests = process.Requirements.Where(r => !r.Planned && r != latest).Select(r => new { r.Id, r.Text }),
+            plannedRequestRefs = process.Requirements.Where(r => r.Planned && r != latest).Select(r => r.Id),
+            verifiedEvidence = process.Items.Where(i => i.State == "verified").TakeLast(30).Select(VerifiedEvidence),
+            verifiedItemRefs = process.Items.Where(i => i.State == "verified").Select(i => i.Id),
+            operationReceipts = process.Operations.Where(o => o.NeedsReview).Concat(process.Operations.Where(o => !o.NeedsReview).TakeLast(12)).Select(OperationReference),
+            blockers = new { process.BlockKind, process.BudgetReason, state = process.State },
+            nextAction = next == null ? null : NextState(next),
+            remaining = process.Items.Where(i => !i.Terminal).Select(i => new { i.Id, i.State, i.DependsOn })
+        });
     }
 }
 public sealed partial class DeskController

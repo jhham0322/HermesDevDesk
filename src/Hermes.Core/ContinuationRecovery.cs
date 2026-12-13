@@ -80,7 +80,7 @@ public sealed partial class DeskController
             { p.BlockKind = "daily_quota_admission_review"; p.State = "자동 재개 조건 변경"; p.Detail = "스레드 복원 중 연결·작업·모델 또는 승인 상태가 변경되어 실행을 시작하지 않았습니다."; }
             Save(); return true;
         }
-        var root = Safety.ProjectRoot(Project(task).Root); company?.BeginTask(task.Id, task.Model);
+        var root = Safety.ProjectRoot(Project(task).Root); company?.BeginTask(task.Id, task.Model, structuredWork: p.RequirePlan);
         if (!loadedThreads.Contains(task.ThreadId))
         {
             var mcp = new Dictionary<string, object>(disabledMcp);
