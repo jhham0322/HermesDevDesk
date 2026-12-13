@@ -141,7 +141,7 @@ public partial class MainWindow : Window
         return CurrentTask is { Model.Length: > 0 } task && DeskController.IsRunning(task) &&
             choice.Length > 0 && task.Model != desk.DeploymentForChoice(choice);
     }
-    private bool CanSubmit() => !closing && !connectingCompany && !PendingModelSwitchWhileRunning() &&
+    private bool CanSubmit() => !closing && !connectingCompany && !creatingProjectTask && !sendingFromComposer && !PendingModelSwitchWhileRunning() &&
         (CurrentTask == null || !CurrentTask.Archived) &&
         (CurrentTask?.ComposerModel is not { } pin || Model.SelectedItem is string selected && (desk.IsChatGptPickerAction(selected) || desk.ResolveConversationModelPin(pin) == selected)) &&
         (CurrentTask == null || !DeskController.IsRunning(CurrentTask) || CurrentTask.Status is "실행 중" or "계속 실행 대기");
@@ -302,19 +302,28 @@ public partial class MainWindow : Window
         }
     }
     private async void CommandStop_Click(object sender, RoutedEventArgs e) => await Guard(() => terminal.StopAsync());
-    private bool registeringProject;
+    private bool registeringProject, creatingProjectTask, sendingFromComposer;
+    private Func<string?>? firstSendFixtureFolder;
+    private Func<ProjectEntry, Task>? firstSendFixtureBackupDelay;
     private async void Register_Click(object sender, RoutedEventArgs e) => await Guard(RegisterProjectAsync);
 
     private async Task RegisterProjectAsync()
     {
         if (registeringProject) return;
-        var dialog = new OpenFolderDialog { Title = "프로젝트 폴더 선택 · 이 PC에서만 사용" };
-        if (dialog.ShowDialog(this) != true) return;
+        string? folder;
+        if (OfficeAddinMonitor.FixtureRoot != null && firstSendFixtureFolder != null)
+            folder = firstSendFixtureFolder();
+        else
+        {
+            var dialog = new OpenFolderDialog { Title = "프로젝트 폴더 선택 · 이 PC에서만 사용" };
+            folder = dialog.ShowDialog(this) == true ? dialog.FolderName : null;
+        }
+        if (folder == null) return;
         registeringProject = true;
         try
         {
             Footer.Text = "프로젝트 폴더와 로컬 Git 확인 중…";
-            var project = await RegisterLocalProject(dialog.FolderName);
+            var project = await RegisterLocalProject(folder);
             var git = await LocalProjectGit.Inspect(project.Root);
             var backupStatus = await SyncLocalBackup(project);
             Projects.SelectedItem = project;
@@ -327,15 +336,31 @@ public partial class MainWindow : Window
     }
     private async void NewTask_Click(object sender, RoutedEventArgs e) => await Guard(async () =>
     {
-        if (CurrentProject is not { } selected) { Footer.Text = "프로젝트를 먼저 등록하세요."; return; }
-        // Old registrations without Git are offered setup the first time the user starts a chat.
-        await RegisterLocalProject(selected.Root);
-        var backupStatus = await SyncLocalBackup(selected);
-        if (CurrentProject != selected) return;
-        ArchivedOnly.IsChecked = false; Search.Clear(); selected.BrowserEnabled = true;
-        var task = desk.NewTask(selected, "작업 " + DateTime.Now.ToString("MM-dd HH:mm")); Tasks.SelectedItem = task; RenderTask();
-        if (backupStatus.Length > 0) Footer.Text = selected.Name + backupStatus;
+        if (sendingFromComposer || creatingProjectTask) return;
+        await CreateProjectTaskAsync();
     });
+
+    private async Task<WorkItem?> CreateProjectTaskAsync()
+    {
+        if (creatingProjectTask) return null;
+        if (CurrentProject is not { } selected) { Footer.Text = "프로젝트를 먼저 등록하세요."; return null; }
+        creatingProjectTask = true; StartButton.IsEnabled = CanSubmit();
+        try
+        {
+            // Old registrations without Git are offered setup once on deliberate use.
+            await RegisterLocalProject(selected.Root);
+            if (OfficeAddinMonitor.FixtureRoot != null && firstSendFixtureBackupDelay != null)
+                await firstSendFixtureBackupDelay(selected);
+            var backupStatus = await SyncLocalBackup(selected);
+            if (closing || CurrentProject != selected) return null;
+            ArchivedOnly.IsChecked = false; Search.Clear(); selected.BrowserEnabled = true;
+            var task = desk.NewTask(selected, "작업 " + DateTime.Now.ToString("MM-dd HH:mm"));
+            Tasks.SelectedItem = task; RenderTask(); Prompt.Focus();
+            if (backupStatus.Length > 0) Footer.Text = selected.Name + backupStatus;
+            return task;
+        }
+        finally { creatingProjectTask = false; StartButton.IsEnabled = CanSubmit(); }
+    }
     private void Search_Changed(object sender, TextChangedEventArgs e) { if (desk != null && !refreshing) Refresh(); }
     private void SearchScope_Changed(object sender, RoutedEventArgs e) { if (desk != null && !refreshing) Refresh(); }
     private async void IsolatedTask_Click(object sender, RoutedEventArgs e) => await Guard(async () =>
@@ -396,6 +421,13 @@ public partial class MainWindow : Window
     private async void Start_Click(object sender, RoutedEventArgs e) => await Guard(async () =>
     {
         if (!CanSubmit()) return;
+        sendingFromComposer = true; StartButton.IsEnabled = CanSubmit();
+        try { await SubmitComposerDraftAsync(); }
+        finally { sendingFromComposer = false; StartButton.IsEnabled = CanSubmit(); }
+    });
+
+    private async Task SubmitComposerDraftAsync()
+    {
         if (string.IsNullOrWhiteSpace(Prompt.Text)) { if (pendingImages.Count + pendingFiles.Count == 0) { Footer.Text = "질문을 입력하세요."; Prompt.Focus(); return; } Prompt.Text = "첨부한 이미지와 파일을 확인하고 내용을 설명해 주세요."; }
         if (CurrentProject == null) { Footer.Text = "질문을 실행할 프로젝트 폴더를 선택하세요."; await RegisterProjectAsync(); if (CurrentProject == null) return; }
         var choice = Model.SelectedItem as string ?? "";
@@ -419,7 +451,6 @@ public partial class MainWindow : Window
         var hasAttachments = pendingImages.Count + pendingFiles.Count + pendingSkills.Count > 0;
         var usePlan = ContinueUntilComplete.IsChecked == true && !(!hasAttachments && DeskController.IsPlainConversation(prompt));
         var textOnly = !hasAttachments && !usePlan;
-        if (task == null) { NewTask_Click(this, new RoutedEventArgs()); task = CurrentTask ?? throw new Hermes.Core.HermesException("프로젝트를 선택하세요."); }
         var project = CurrentProject!;
         var images = pendingImages.ToList();
         var files = pendingFiles.ToList();
@@ -428,6 +459,11 @@ public partial class MainWindow : Window
         var effort = Effort.SelectedIndex > 0 ? Effort.SelectedItem as string : null;
         var requirementChange = (composerCollapsed ? 0 : RequirementMode.SelectedIndex) switch
         { 1 => RequirementChange.CancelPending, 2 => RequirementChange.ReplacePending, _ => RequirementChange.Append };
+        if (task == null)
+        {
+            task = await CreateProjectTaskAsync();
+            if (task == null || task.ProjectId != project.Id) return;
+        }
         if ((!desk.SubscriptionReady && (desk.CanConnectCompany || desk.State.Provider.UseHermesChatGpt)) || (!steering && desk.ChatGptPlanNeedsConnection))
         {
             connectingCompany = true; Refresh();
@@ -464,7 +500,7 @@ public partial class MainWindow : Window
         try { await desk.StartAsync(task, prompt, chosenModel, writable, images, skills: skills, effort: effort, files: files, continueUntilComplete: usePlan, requirePlan: usePlan, textOnly: textOnly); }
         finally { if (waitingForLocal) { connectingCompany = false; Refresh(); } }
         CompleteSubmittedDraft(task, prompt, images, files, skills);
-    });
+    }
 
     private void CompleteSubmittedDraft(WorkItem owner, string text, List<ProjectImage> images, List<ProjectFileAttachment> files, List<ProjectSkill> skills)
     {
@@ -581,7 +617,7 @@ public partial class MainWindow : Window
         ChangedFiles.SelectedItem = ChangedFiles.Items.Cast<ChangedFile>().First(f => f.Path == "review.txt");
         ChangeOpen_Click(this, new RoutedEventArgs()); Check(FilePreview.Text.Contains("현재 파일이 없습니다"), "deleted file handled without stale preview");
         Projects.SelectedItem = project2; Check(CurrentProject == project2 && CurrentTask?.ProjectId == project2.Id && FilePreview.Text.Length == 0 && ChangedFiles.Items.Count == 0, "project switch keeps task root aligned and clears review");
-        Search.Text = "no-matches"; NewTask_Click(this, new RoutedEventArgs()); Check(Search.Text.Length == 0 && CurrentTask?.ProjectId == project2.Id, "new task remains visible after empty search result");
+        Search.Text = "no-matches"; await CreateProjectTaskAsync(); Check(Search.Text.Length == 0 && CurrentTask?.ProjectId == project2.Id, "new task remains visible after empty search result");
         var settings = new SettingsWindow(desk); settings.Show(); checks += settings.RunProgrammaticChecks(); settings.Close();
         desk.State.Usage.Add(new() { Id = "ui-usage", TaskId = CurrentTask!.Id, At = DateTimeOffset.UtcNow, Model = "fixture-model", Deployment = "fixture-model", Requests = 1, Tokens = new(10, 5, 2, 1, 15), Status = "completed" });
         UsageModel.Text = "fixture-model"; UsageTaskOnly.IsChecked = true; Usage_Click(this, new RoutedEventArgs());
