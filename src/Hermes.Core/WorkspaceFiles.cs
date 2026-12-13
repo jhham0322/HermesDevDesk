@@ -11,17 +11,12 @@ public static class WorkspaceFiles
         return Directory.EnumerateFileSystemEntries(directory).Where(p => !Safety.IsSecret(Path.GetFileName(p)) && (File.GetAttributes(p) & FileAttributes.ReparsePoint) == 0)
             .Take(500).Select(p => new FileEntry(Path.GetRelativePath(root, p), System.IO.Directory.Exists(p))).OrderByDescending(e => e.Directory).ThenBy(e => e.Relative).ToList();
     }
-    public static string Read(string root, string relative)
-    {
-        var path = Safety.Resolve(root, relative);
-        if (new FileInfo(path).Length > 1_000_000) throw new HermesException("1 MB 이하 텍스트만 미리 볼 수 있습니다.");
-        var bytes = File.ReadAllBytes(path);
-        if (bytes.Contains((byte)0)) throw new HermesException("바이너리 파일은 미리 보기를 지원하지 않습니다.");
-        return Safety.Redact(new UTF8Encoding(false, true).GetString(bytes));
-    }
+    public static string Read(string root, string relative, string declaredEncoding = "")
+        => Safety.Redact(ProjectSourceText.Read(root, relative, declaredEncoding).Text);
+
     private static async Task<(int Exit, string Output)> Git(string root, params string[] args)
     {
-        var psi = new ProcessStartInfo("git") { WorkingDirectory = Safety.ProjectRoot(root), RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+        var psi = new ProcessStartInfo("git") { WorkingDirectory = Safety.ProjectRoot(root), RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
         foreach (var a in new[] { "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=NUL" }.Concat(args)) psi.ArgumentList.Add(a);
         psi.Environment["GIT_OPTIONAL_LOCKS"] = "0";
         using var p = Process.Start(psi) ?? throw new HermesException("Git이 필요합니다.");

@@ -70,10 +70,11 @@ public sealed class ProjectMcpServer
         var result = new List<object>
         {
             Tool("list_project_files", "List one directory inside the selected project, excluding secret/link paths.", new { relativeDirectory = new { type = "string" } }, []),
-            Tool("read_project_text", "Read at most 1MB of UTF-8 project text; secrets, links and outside paths are blocked.", new { relativePath = new { type = "string" } }, ["relativePath"]),
+            Tool("read_project_text", "Read at most 1 MB of UTF-8 text (or explicitly known CP949); invalid/ambiguous text is not guessed.", new { relativePath = new { type = "string" }, encoding = new { type = "string", @enum = new[] { "utf-8", "cp949" } } }, ["relativePath"]),
             Tool("request_confirmation", "Ask the user to approve or decline this local operation. No credentials are requested.", new { message = new { type = "string", maxLength = 2000 } }, ["message"]),
             Tool("error_demo", "Return a deliberate local MCP tool error to verify error handling.", new { }, [])
         };
+        if (writable) result.Add(Tool("replace_project_text", "Replace one exact, unique span in an existing .java/.json file with explicit user approval. Preserves BOM, disk encoding, untouched bytes and line endings; no formatter or command execution. Optional encoding cp949 only when explicitly known.", new { relativePath = new { type="string" }, oldText = new { type="string", maxLength=4000 }, newText = new { type="string", maxLength=4000 }, encoding = new { type="string", @enum=new[]{"utf-8","cp949"} } }, ["relativePath","oldText","newText"], false));
         if (writable) result.Add(Tool("write_project_note", "Create a NEW UTF-8 project file after explicit user approval; no overwrite/deletion.", new { relativePath = new { type = "string" }, text = new { type = "string", maxLength = 10000 } }, ["relativePath", "text"], false));
         return result.ToArray();
     }
@@ -115,7 +116,20 @@ public sealed class ProjectMcpServer
         switch (name)
         {
             case "list_project_files": return Result(JsonSerializer.Serialize(WorkspaceFiles.List(root, args.Text("relativeDirectory"))));
-            case "read_project_text": return Result(WorkspaceFiles.Read(root, args.Text("relativePath")));
+            case "read_project_text": return Result(WorkspaceFiles.Read(root, args.Text("relativePath"), args.Text("encoding")));
+            case "replace_project_text":
+                if (!writable) throw new HermesException("Read-only MCP session");
+                var target = args.Text("relativePath");
+                if (!new[]{".java",".json"}.Contains(Path.GetExtension(target),StringComparer.OrdinalIgnoreCase))
+                    throw new HermesException("Scoped replacement supports Java and JSON source only.");
+                var original = ProjectSourceText.Read(root,target,args.Text("encoding"));
+                var before = args.Text("oldText"); var after = args.Text("newText");
+                if (Safety.Redact(before)!=before || Safety.Redact(after)!=after) throw new HermesException("Secret-bearing text is not accepted by this edit tool.");
+                var output = ProjectSourceText.ReplaceLiteral(original,before,after);
+                if (!await Confirm("Replace one exact span in " + target + "\n\nBefore:\n" + before + "\n\nAfter:\n" + after).ConfigureAwait(false))
+                    return Result("HERMES_MCP_DECLINED: no file changed");
+                ProjectSourceText.Save(root,target,original.Bytes,output);
+                return Result("Replaced one span in " + target + "; untouched bytes preserved.");
             case "error_demo": return Result("HERMES_MCP_EXPECTED_ERROR", true);
             case "request_confirmation":
                 var message = args.Text("message"); if (message.Length is < 1 or > 2000) throw new HermesException("Confirmation message length");
@@ -127,9 +141,7 @@ public sealed class ProjectMcpServer
                 var path = Safety.Resolve(root, relative);
                 if (File.Exists(path) || Directory.Exists(path) || !Directory.Exists(Path.GetDirectoryName(path))) throw new HermesException("New file in an existing project directory required; existing data preserved");
                 if (!await Confirm("Create NEW project file " + relative + "\n\n" + Safety.Redact(text)).ConfigureAwait(false)) return Result("HERMES_MCP_DECLINED: no file created");
-                path = Safety.Resolve(root, relative);
-                using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                { var bytes = Encoding.UTF8.GetBytes(Safety.Redact(text)); await file.WriteAsync(bytes).ConfigureAwait(false); }
+                ProjectSourceText.Save(root, relative, null, ProjectSourceText.EncodeNew(Safety.Redact(text)));
                 return Result("Created " + relative);
             default: throw new HermesException("Unknown or disabled local MCP tool");
         }

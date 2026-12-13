@@ -37,7 +37,7 @@ public static class Review
         if (status.Exit != 0) throw new HermesException(status.Error);
         var current = ParseStatus(root, status.Output).FirstOrDefault(f => f.Path == selected.Path);
         if (current == null) return "변경 상태가 바뀌었습니다. 목록을 새로고침하세요.";
-        if (current.Status == "??") { try { return "+ 새 파일\n" + WorkspaceFiles.Read(root, current.Path); } catch (Exception ex) when (ex is IOException or DecoderFallbackException) { return "미리 보기 제한: " + ex.Message; } }
+        if (current.Status == "??") { try { return "+ 새 파일\n" + WorkspaceFiles.Read(root, current.Path) + JavaStylePreview.Report(root,current.Path,"",true); } catch (Exception ex) when (ex is IOException or DecoderFallbackException) { return "미리 보기 제한: " + ex.Message; } }
         var paths = current.PreviousPath == null ? new[] { current.Path } : new[] { current.Path, current.PreviousPath };
         var args = new[] { "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "HEAD", "--" }.Concat(paths).ToArray();
         var diff = await GitRunner.Run(root, args);
@@ -49,7 +49,7 @@ public static class Review
             if (staged.Exit != 0 || working.Exit != 0) throw new HermesException(staged.Error + working.Error);
             return Safety.Redact(staged.Output + working.Output);
         }
-        return Safety.Redact(diff.Output);
+        return Safety.Redact(diff.Output + (current.PreviousPath == null && !diff.Output.Contains('\uFFFD') ? JavaStylePreview.Report(root,current.Path,diff.Output,false) : ""));
     }
     public static string Detail(AppState state, WorkItem task)
     {

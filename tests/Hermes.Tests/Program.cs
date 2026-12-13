@@ -103,6 +103,7 @@ if (args.Contains("--resume-only"))
     Console.WriteLine("RESUME: " + node["resumeVerified"]); File.WriteAllText(reportPath, node.ToJsonString(new JsonSerializerOptions { WriteIndented = true })); return;
 }
 var baseDir = Path.Combine(Environment.CurrentDirectory, "artifacts", "test-scratch", "Hermes-tests-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(baseDir);
+if (args.Contains("--project-source-text-only")) { await ProjectSourceTextTests.Run(Path.Combine(baseDir,"source-text"),(ok,label)=>{if(!ok)throw new IOException(label);Console.WriteLine("PASS: "+label);}); return; }
 if (args.Contains("--work-history-compaction-only")) { await WorkHistoryCompactionTests.Run(Path.Combine(baseDir,"work-history-compaction"),(ok,label)=>{if(!ok)throw new IOException(label);Console.WriteLine("PASS: "+label);}); return; }
 if (args.Contains("--context-limit-only")) { await ContextLimitTests.Run(Path.Combine(baseDir,"context-limit"),(ok,label)=>{if(!ok)throw new IOException(label);Console.WriteLine("PASS: "+label);}); return; }
 if (args.Contains("--provider-start-config")) { await ProviderStartConfigTests.Run(Path.Combine(baseDir, "provider-start-config"), args[Array.IndexOf(args, "--codex") + 1]); return; }
@@ -192,6 +193,7 @@ await ReportedErrorGuardTests.Run(Path.Combine(baseDir, "reported-errors"), Asse
 await OperationRecoveryTests.Run(Path.Combine(baseDir, "operation-recovery"), Assert);
 await ChatGptPlanTests.Run(Path.Combine(baseDir, "chatgpt-plan"), Assert);
 await ReleaseUpdaterTests.Run(Path.Combine(baseDir, "release-updater"), Assert);
+await ProjectSourceTextTests.Run(Path.Combine(baseDir,"source-text"), Assert);
 await CommandDispatchTests.Run(Path.Combine(baseDir, "command-dispatch"), Assert);
 var toolTask = new WorkItem();
 using (var started = JsonDocument.Parse("""{"id":"memory-1","tool":"hermes_memory"}"""))
