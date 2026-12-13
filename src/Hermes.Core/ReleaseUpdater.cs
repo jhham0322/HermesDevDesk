@@ -104,6 +104,26 @@ public sealed class ReleaseUpdater : IDisposable
         var partial = destination + ".part";
         try
         {
+            // Keep a fresh per-attempt handoff filename. The current pinned manifest, not the cache, determines trusted bytes.
+            foreach (var cached in Directory.EnumerateFiles(root, "*-" + name, SearchOption.TopDirectoryOnly)
+                .Where(p => Guid.TryParseExact(Path.GetFileName(p).Split('-')[0], "N", out _)).Take(12))
+            {
+                Safety.RejectReparseAncestors(cached);
+                try
+                {
+                    await using var input = new FileStream(cached, FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024, true);
+                    if (input.Length != signed.Bytes) continue;
+                    var hash = await SHA256.HashDataAsync(input, ct);
+                    if (!CryptographicOperations.FixedTimeEquals(hash, Convert.FromHexString(signed.Sha256))) continue;
+                    input.Position = 0;
+                    await using (var output = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None, 128 * 1024, true))
+                        await input.CopyToAsync(output, ct);
+                    ct.ThrowIfCancellationRequested(); Safety.RejectReparseAncestors(root);
+                    File.Move(partial, destination);
+                    return new(offer.Version, destination, signed.Sha256, signed.Bytes);
+                }
+                catch (IOException ex) when (!File.Exists(partial) && (ex.HResult is unchecked((int)0x80070020) or unchecked((int)0x80070021) || ex is FileNotFoundException)) { }
+            }
             using var response = await Get(AssetUri(offer.Version, name), true, ct);
             if (response.Content.Headers.ContentLength is long expected && expected != signed.Bytes)
                 throw new IOException("설치 파일의 길이가 서명된 명세와 다릅니다.");

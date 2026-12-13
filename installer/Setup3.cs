@@ -129,11 +129,9 @@ internal static class Setup
                     InstallPayload(stage,archive,manifest,CancellationToken.None,null);
                 }
                 ValidateInstalled(stage);
-                var directories=new List<string>();CollectDirectories(target,directories);
-                foreach(var installedFile in Directory.GetFiles(target,"*",SearchOption.AllDirectories)) {
-                    Root(installedFile);
-                    using(var readable=new FileStream(installedFile,FileMode.Open,FileAccess.Read,FileShare.None)){}
-                }
+                WaitForUpdateFileLocks(target,TimeSpan.FromSeconds(30),delegate {
+                    WriteUpdateLockWait(Assembly.GetExecutingAssembly().Location+".update-lock-wait");
+                });
                 // No process is stopped and no user's data folder is read or copied.
                 SwapUpdate(target,stage,backup,ValidateInstalled);
                 installedBackup=backup;
@@ -149,6 +147,59 @@ internal static class Setup
             catch(IOException e) { RecordRestartFailure(e); }
             catch(System.ComponentModel.Win32Exception e) { RecordRestartFailure(e); }
         }
+    }
+    static bool UpdateSharingViolation(IOException e) {
+        return e.HResult==unchecked((int)0x80070020)||e.HResult==unchecked((int)0x80070021);
+    }
+    static void WriteUpdateLockWait(string path) {
+        Root(path);var part=path+".part";Root(part);
+        using(var writer=new StreamWriter(new FileStream(part,FileMode.CreateNew,FileAccess.Write,FileShare.None)))
+            writer.Write("file-in-use");
+        File.Move(part,path);
+    }
+    static void WaitForUpdateFileLocks(string target,TimeSpan timeout,Action firstWait) {
+        var timer=System.Diagnostics.Stopwatch.StartNew();var reported=false;
+        while(true) {
+            // Check reparse paths again on each pass. Do not close or kill any process.
+            var dirs=new List<string>();CollectDirectories(target,dirs);
+            string busy=null;
+            foreach(var file in Directory.GetFiles(target,"*",SearchOption.AllDirectories)) {
+                Root(file);
+                try { using(var readable=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.None)){} }
+                catch(IOException e) { if(!UpdateSharingViolation(e))throw;busy=file;break; }
+            }
+            if(busy==null)return;
+            if(!reported){reported=true;if(firstWait!=null)firstWait();}
+            var remaining=timeout-timer.Elapsed;
+            if(remaining<=TimeSpan.Zero)
+                throw new IOException("UPDATE_FILE_IN_USE "+Path.GetFileName(busy)+DescribeUpdateLockOwners(busy)+
+                    " — 기존 버전은 변경하지 않았습니다. 파일을 사용 중인 프로그램을 정상 종료한 뒤 다시 시도하세요.");
+            Thread.Sleep((int)Math.Min(250,Math.Max(1,remaining.TotalMilliseconds)));
+        }
+    }
+    // Query only; corroborate PID with its start time. The receipt is never an authorization to terminate.
+    static string DescribeUpdateLockOwners(string path) {
+        const string unknown=" (프로세스 확인 불가)";
+        uint handle;if(RmStartSession(out handle,0,new StringBuilder(33))!=0)return unknown;
+        try {
+            if(RmRegisterResources(handle,1,new[]{path},0,IntPtr.Zero,0,IntPtr.Zero)!=0)return unknown;
+            uint needed=0,count=0,reasons=0;
+            if(RmGetList(handle,out needed,ref count,null,ref reasons)!=234||needed==0||needed>128)return unknown;
+            var owners=new RmProcessInfo[needed];count=needed;
+            if(RmGetList(handle,out needed,ref count,owners,ref reasons)!=0)return unknown;
+            var verified=new List<string>();
+            for(int i=0;i<count&&verified.Count<4;i++)try {
+                var info=owners[i].Process;
+                long stamp=((long)(uint)info.StartTime.dwHighDateTime<<32)|(uint)info.StartTime.dwLowDateTime;
+                using(var process=System.Diagnostics.Process.GetProcessById(info.ProcessId)) {
+                    if(process.StartTime.ToFileTimeUtc()!=stamp)continue;
+                    var name=System.Text.RegularExpressions.Regex.Replace(process.ProcessName,@"[^a-zA-Z0-9_. -]","?");
+                    if(name.Length>64)name=name.Substring(0,64);
+                    verified.Add(name+" PID "+process.Id);
+                }
+            } catch(ArgumentException){} catch(InvalidOperationException){} catch(System.ComponentModel.Win32Exception){}
+            return verified.Count==0?unknown:" ("+string.Join(", ",verified.ToArray())+")";
+        } finally {RmEndSession(handle);}
     }
     static void RecordRestartFailure(Exception error) {
         File.AppendAllText(Assembly.GetExecutingAssembly().Location+".result.txt","\nUpdated successfully but relaunch failed: "+error.Message);
@@ -191,6 +242,21 @@ internal static class Setup
         File.WriteAllText(Path.Combine(data,"preserved.txt"),"DO_NOT_CHANGE_TEST_SETTINGS");
         Directory.CreateDirectory(target);File.WriteAllText(Path.Combine(target,"version.txt"),"old");
         Directory.CreateDirectory(stage);File.WriteAllText(Path.Combine(stage,"version.txt"),"new");
+        var lockFile=Path.Combine(target,"locked-fixture.bin");File.WriteAllText(lockFile,"keep");
+        var notified=0;
+        using(var blocked=new FileStream(lockFile,FileMode.Open,FileAccess.Read,FileShare.None)) {
+            bool safe=false;
+            try { WaitForUpdateFileLocks(target,TimeSpan.FromMilliseconds(300),delegate { notified++; }); }
+            catch(IOException e) { safe=e.Message.StartsWith("UPDATE_FILE_IN_USE locked-fixture.bin",StringComparison.Ordinal) &&
+                File.ReadAllText(Path.Combine(target,"version.txt"))=="old" && !Directory.Exists(backup); }
+            if(!safe||notified!=1)throw new IOException("Persistent lock was not reported once or old files changed");
+        }
+        var vanishing=new FileStream(lockFile,FileMode.Open,FileAccess.Read,FileShare.None);
+        var release=new Thread(delegate(){Thread.Sleep(550);vanishing.Dispose();});release.IsBackground=true;release.Start();
+        notified=0;
+        try { WaitForUpdateFileLocks(target,TimeSpan.FromSeconds(5),delegate { notified++; }); }
+        finally { release.Join();vanishing.Dispose(); }
+        if(notified!=1)throw new IOException("Short lock was not waited out");
         bool rolledBack=false;
         try {SwapUpdate(target,stage,backup,delegate(string ignored){throw new IOException("synthetic post-swap failure");});}
         catch(IOException) {rolledBack=File.ReadAllText(Path.Combine(target,"version.txt"))=="old"&&File.Exists(Path.Combine(stage,"version.txt"))&&!Directory.Exists(backup);}
@@ -199,7 +265,7 @@ internal static class Setup
         if(File.ReadAllText(Path.Combine(backup,"version.txt"))!="old"||
            File.ReadAllText(Path.Combine(data,"preserved.txt"))!="DO_NOT_CHANGE_TEST_SETTINGS")
             throw new IOException("Update altered existing data or lost old install");
-        File.WriteAllText(result,"PASS stage swapped; rollback on failed validation; old app and isolated user settings preserved.\n");
+        File.WriteAllText(result,"PASS temporary lock waited out; persistent lock untouched; stage swapped; rollback on failed validation; old app and isolated user settings preserved.\n");
     }
     static void InstallClean(string target,CancellationToken ct,Action<int,string> progress){
         using(var archive=Payload()){

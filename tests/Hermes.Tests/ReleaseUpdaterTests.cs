@@ -33,6 +33,7 @@ internal static class ReleaseUpdaterTests
             asset = asset.Length == 0 ? name : asset, sha256 = sha.Length == 0 ? digest : sha, bytes = payload.Length });
         byte[] Sign(byte[] m) => key.SignData(m,HashAlgorithmName.SHA256,RSASignaturePadding.Pss);
         byte[] manifest=Manifest(), signature=Sign(manifest);
+        int fullDownloads=0;
         bool corrupt = false, unsafeRedirect = false, unsigned = false, prerelease = false;
         var releaseAsset = new[] {name, name+".manifest.json", name+".manifest.sig"};
         var handler = new Handler(uri =>
@@ -48,6 +49,7 @@ internal static class ReleaseUpdaterTests
                 return redirect;
             }
             if (uri.IdnHost != "release-assets.githubusercontent.com") throw new IOException("unapproved destination used");
+            if (uri.Segments.Last()==name) fullDownloads++;
             var data=uri.Segments.Last() switch {
                 var x when x.EndsWith(".json") => manifest,
                 var x when x.EndsWith(".sig") => signature,
@@ -63,6 +65,10 @@ internal static class ReleaseUpdaterTests
         prerelease=true; check(await client.CheckAsync(old,CancellationToken.None)==null,"Prerelease rejected"); prerelease=false;
         var staged=await client.DownloadVerifiedAsync(offer,old,root,CancellationToken.None);
         check(File.ReadAllBytes(staged.Path).SequenceEqual(payload) && staged.Sha256==digest,"Pinned signature and byte digest verified before atomic stage");
+        var again=await client.DownloadVerifiedAsync(offer,old,root,CancellationToken.None);
+        check(fullDownloads==1 && again.Path!=staged.Path && File.ReadAllBytes(again.Path).SequenceEqual(payload),
+            "Retry uses verified cached bytes with a fresh handshake file, not a second network transfer");
+        File.WriteAllBytes(staged.Path, new byte[payload.Length]); File.Delete(again.Path);
         corrupt=true; await Reject(()=>client.DownloadVerifiedAsync(offer,old,root,CancellationToken.None),"Corrupt binary never staged"); corrupt=false;
         unsafeRedirect=true; await Reject(()=>client.DownloadVerifiedAsync(offer,old,root,CancellationToken.None),"Non-GitHub redirect rejected before sending requests"); unsafeRedirect=false;
         signature[0]^=1; await Reject(()=>client.DownloadVerifiedAsync(offer,old,root,CancellationToken.None),"Bad signature blocks installer download"); signature=Sign(manifest);

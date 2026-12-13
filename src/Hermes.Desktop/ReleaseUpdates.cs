@@ -17,6 +17,8 @@ public partial class MainWindow
     private DispatcherTimer? releaseUpdateCheck;
     private bool updateBusy, updateAfterExit, oneClickStarting, oneClickCommitted;
     private Version? oneClickVersion;
+    private Version? fileLockFailedVersion;
+    private string? fileLockOwnerHint;
     private (Func<Func<bool>, Task<bool>> Handoff, Action Close)? oneClickSmoke;
     private bool CanRequestOneClick => InstalledApp || oneClickSmoke != null;
     private readonly DispatcherTimer oneClickTimer = new() { Interval = TimeSpan.FromSeconds(1) };
@@ -49,6 +51,20 @@ public partial class MainWindow
             releaseUpdater.Dispose();
         };
         _ = CheckReleaseUpdateAsync(true);
+        var receiptTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        var samplesLeft = 30;
+        receiptTimer.Tick += (_, _) =>
+        {
+            if (releaseOffer is { } offer && fileLockFailedVersion != offer.Version && HasRecentFileLockFailure(offer))
+            {
+                fileLockFailedVersion = offer.Version;
+                if (!updateBusy) Footer.Text = updateStatus = FileLockRetryTip;
+                RefreshUpdateRail();
+            }
+            if (--samplesLeft == 0) receiptTimer.Stop();
+        };
+        Closed += (_, _) => receiptTimer.Stop();
+        receiptTimer.Start();
     }
 
     private bool AutoInstallOptedIn()
@@ -79,6 +95,7 @@ public partial class MainWindow
             timeout.CancelAfter(TimeSpan.FromMinutes(10));
             releaseOffer = await releaseUpdater.CheckAsync(InstalledRelease,timeout.Token);
             if (closing) return;
+            fileLockFailedVersion = releaseOffer is { } locked && HasRecentFileLockFailure(locked) ? locked.Version : null;
             RefreshUpdateRail();
             UpdateMenu.Header = releaseOffer == null ? "업데이트 확인" : $"업데이트 · {releaseOffer.Version}";
             updateStatus = releaseOffer == null ? "사용 가능한 새 안정 버전이 없습니다."
@@ -98,6 +115,34 @@ public partial class MainWindow
         finally { updateBusy = false; RefreshUpdateRail(); }
     }
 
+    private const string FileLockRetryTip = "설치 파일은 준비됐지만 사용 중인 앱 파일을 교체하지 못했습니다. 파일을 사용 중인 프로그램을 정상 종료한 뒤 다시 시도하세요.";
+    private bool HasRecentFileLockFailure(ReleaseUpdater.Offer offer)
+    {
+        try
+        {
+            Safety.RejectReparseAncestors(UpdateCache);
+            if (!Directory.Exists(UpdateCache)) return false;
+            var result = new DirectoryInfo(UpdateCache).EnumerateFiles("*-" + offer.AssetName + ".result.txt")
+                .Where(f => Guid.TryParseExact(f.Name.Split('-')[0], "N", out _))
+                .OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault();
+            if (result is null || result.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-7) || result.Length > 4096) return false;
+            Safety.RejectReparseAncestors(result.FullName);
+            using var stream = new FileStream(result.FullName, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (stream.Length > 4096) return false;
+            using var reader = new StreamReader(stream);
+            var line = reader.ReadLine() ?? "";
+            var known = System.Text.RegularExpressions.Regex.Match(line,
+                @"\AFAIL UPDATE_FILE_IN_USE ([a-zA-Z0-9_. -]{1,120} \((?:[a-zA-Z0-9_. ?-]{1,64} PID [0-9]{1,10})(?:, [a-zA-Z0-9_. ?-]{1,64} PID [0-9]{1,10}){0,3}\)) — ");
+            fileLockOwnerHint = known.Success ? known.Groups[1].Value : null;
+            return line.StartsWith("FAIL UPDATE_FILE_IN_USE ", StringComparison.Ordinal) ||
+                (line.StartsWith("FAIL ", StringComparison.Ordinal) &&
+                    (line.Contains("다른 프로세스에서 사용", StringComparison.Ordinal) ||
+                     line.Contains("being used by another process", StringComparison.OrdinalIgnoreCase)));
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
     private void RefreshUpdateRail()
     {
         var available = releaseOffer is { } offer && offer.Version > InstalledRelease;
@@ -112,6 +157,11 @@ public partial class MainWindow
             !CanRequestOneClick ? $"{description}: 정식 설치 앱에서만 원클릭 업데이트할 수 있습니다." :
             oneClickVersion == null ? description :
             $"{description}. {updateStatus} 버튼을 다시 누르면 예약을 취소합니다.";
+        if (available && fileLockFailedVersion == releaseOffer?.Version && oneClickVersion == null)
+        {
+            UpdateRailButton.Content = "설치 다시 시도";
+            UpdateRailButton.ToolTip = FileLockRetryTip + (fileLockOwnerHint == null ? "" : " 파일과 프로세스: " + fileLockOwnerHint);
+        }
         System.Windows.Automation.AutomationProperties.SetName(UpdateRailButton, description);
     }
 
@@ -133,6 +183,16 @@ public partial class MainWindow
             throw new InvalidOperationException("Update button must appear above Settings.");
         if (!System.Windows.Automation.AutomationProperties.GetName(UpdateRailButton).EndsWith(newer.ToString(), StringComparison.Ordinal))
             throw new InvalidOperationException("New version is missing from the accessible button label.");
+        if (!Directory.Exists(UpdateCache)) Directory.CreateDirectory(UpdateCache);
+        var latest = releaseOffer;
+        var marker = Path.Combine(UpdateCache, Guid.NewGuid().ToString("N") + "-" + latest!.AssetName + ".result.txt");
+        File.WriteAllText(marker, "FAIL UPDATE_FILE_IN_USE Hermes.Core.dll (KnownFixture PID 731) — existing remains");
+        fileLockFailedVersion = HasRecentFileLockFailure(latest) ? latest.Version : null;
+        RefreshUpdateRail();
+        if (!Equals(UpdateRailButton.Content, "설치 다시 시도") || !(UpdateRailButton.ToolTip as string ?? "").Contains("KnownFixture PID 731"))
+            throw new InvalidOperationException("File lock failure did not show the safe retry or known owner.");
+        File.Delete(marker);
+        fileLockFailedVersion = null;
         releaseOffer = null;
         Check(false);
         File.WriteAllText(Path.Combine(data, "update-rail-pass.txt"), "Hidden without offer; hidden at current version; visible above Settings with version when newer; hidden when cleared.");
@@ -148,6 +208,7 @@ public partial class MainWindow
         }
         if (!CanRequestOneClick || releaseUpdater?.HasPublisherPin != true || releaseOffer is not { SignedAssetsPublished: true } offer) return;
         oneClickVersion = offer.Version;
+        fileLockFailedVersion = null;
         Footer.Text = updateStatus = $"업데이트 {offer.Version}: 서명 확인·다운로드 준비 중입니다.";
         if (oneClickSmoke == null) oneClickTimer.Start();
         RefreshUpdateRail();
