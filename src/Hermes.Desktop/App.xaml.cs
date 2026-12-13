@@ -65,6 +65,20 @@ public partial class App : Application
 #endif
             if (e.Args.Contains("--compact-header-smoke") && OfficeAddinMonitor.FixtureRoot != null)
             { window.Show(); window.Dispatcher.BeginInvoke(async () => { try { await window.CheckCompactHeader(data); await window.ShutdownController(); Shutdown(0); } catch (Exception ex) { File.WriteAllText(Path.Combine(data, "compact-header-error.txt"), ex.ToString()); await window.ShutdownController(); Shutdown(1); } }); }
+            else if (e.Args.Contains("--api-journey-smoke") && OfficeAddinMonitor.FixtureRoot != null)
+            {
+                window.Show(); window.Dispatcher.BeginInvoke(async () =>
+                {
+                    try
+                    {
+                        var journey = new ApiJourneyWindow { Owner = window };
+                        journey.Show();
+                        try { journey.VerifyFixture(Path.Combine(data, "api-journey-wpf-pass.txt")); } finally { journey.Close(); }
+                        await window.ShutdownController(); Shutdown(0);
+                    }
+                    catch (Exception ex) { File.WriteAllText(Path.Combine(data, "api-journey-wpf-error.txt"), ex.GetType().Name + ": " + ex.Message); await window.ShutdownController(); Shutdown(1); }
+                });
+            }
             else if (e.Args.Contains("--offline-api-inspection-smoke") && OfficeAddinMonitor.FixtureRoot != null)
             {
                 window.Show(); window.Dispatcher.BeginInvoke(async () =>

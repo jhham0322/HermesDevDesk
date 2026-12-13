@@ -26,17 +26,20 @@ internal sealed class OfflineApiInspectionWindow : Window
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto, IsUndoEnabled = false };
     private readonly Button inspect = new() { Content = "오프라인 검사" };
     private readonly Button clear = new() { Content = "입력 지우기" };
+    private readonly TextBlock captureNotice = new() { TextWrapping = TextWrapping.Wrap };
+    private ApiJourneyContractCapture? seededCapture;
     private static TextBox Editor() => new() { AcceptsReturn = true, MaxLength = OfflineApiInspection.MaxInputCharacters,
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
         FontFamily = new("Consolas"), IsUndoEnabled = false };
-    internal OfflineApiInspectionWindow()
+    internal OfflineApiInspectionWindow(ApiJourneyContractCapture? capture = null)
     {
-        Title = "JSON API 오프라인 검사"; Width = 980; Height = 730; MinWidth = 600; MinHeight = 530;
+        Title = "API 체커 · 계약 비교"; Width = 980; Height = 730; MinWidth = 600; MinHeight = 530;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         var dock = new DockPanel { Margin = new Thickness(14) }; Content = dock;
         var top = new StackPanel(); DockPanel.SetDock(top, Dock.Top); dock.Children.Add(top);
         top.Children.Add(new TextBlock { Text = "이전 정상 캡처, 현재 실패 캡처, 현재 계약을 비교합니다. 서버 호출·저장·모델 전달을 하지 않습니다. 비밀번호·토큰·개인정보는 붙여넣기 전에 가려 주세요.",
             TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) });
+        top.Children.Add(captureNotice);
         var controls = new WrapPanel(); top.Children.Add(controls);
         Inline(controls, "OpenAPI 메서드", method); Inline(controls, "계약 경로", operation);
         Inline(controls, "현재 HTTP 상태", statusCode); Inline(controls, "이전 HTTP 상태", oldStatus); Inline(controls, "업무 코드 Pointer", business);
@@ -49,7 +52,10 @@ internal sealed class OfflineApiInspectionWindow : Window
         tabs.Items.Add(Tab("이전 정상 응답", "해당 이전 요청의 응답 본문을 붙여넣으세요. 이전 HTTP 상태는 위에 따로 입력합니다.", oldResponse));
         tabs.Items.Add(Tab("서버 증빙", "선택: receipt(kind: server-receipt), parsing(kind: server-parse), effect(kind: readback) 아래에 requestId·kind·observed:true. 선택 diagnostic(kind: server-field-error, pointer 포함). 동일 요청의 실제 기록만 옮기세요.", evidence));
         var action = new WrapPanel { Margin = new Thickness(0, 8, 0, 6) };
-        var sample = new Button { Content = "합성 예시 보기" }; action.Children.Add(inspect); action.Children.Add(clear); action.Children.Add(sample); top.Children.Add(action);
+        var sample = new Button { Content = "합성 예시 보기" }; action.Children.Add(inspect); action.Children.Add(clear); action.Children.Add(sample);
+        var journey = new Button { Content = "API 체커 · 요청 흐름…" };
+        journey.Click += (_, _) => new ApiJourneyWindow { Owner=this }.ShowDialog();
+        action.Children.Add(journey); top.Children.Add(action);
         dock.Children.Add(result);
         inspect.Click += (_, _) => Run();
         clear.Click += (_, _) => Clear();
@@ -60,6 +66,17 @@ internal sealed class OfflineApiInspectionWindow : Window
             SetExample();
         };
         Closed += (_, _) => Clear();
+        if (capture != null)
+        {
+            seededCapture = capture;
+            request.IsReadOnly = response.IsReadOnly = true;
+            request.Text = "선택한 외부 API 전송 캡처 · 본문 값은 표시하지 않습니다.";
+            response.Text = capture.Response == null ? "이 시도에 연결된 외부 API 응답 본문 없음" : "선택한 외부 API 응답 캡처 · 본문 값은 표시하지 않습니다.";
+            statusCode.Text = capture.HttpStatus?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "";
+            statusCode.IsReadOnly = capture.HttpStatus.HasValue;
+            method.Text = capture.Method;
+            captureNotice.Text = "선택한 외부 API 전송 JSON에 대해서만 검사합니다. 프런트/백엔드 계약과 다를 수 있으므로 외부 API가 사용하는 계약을 직접 지정하세요.";
+        }
     }
     private static void Inline(Panel target, string label, TextBox text)
     {
@@ -78,6 +95,7 @@ internal sealed class OfflineApiInspectionWindow : Window
     }
     private void LoadLocal(TextBox target)
     {
+        if (target.IsReadOnly) { result.Text = "선택한 관측 캡처는 바꾸지 않습니다. 직접 비교하려면 입력을 지우세요."; return; }
         var picker = new OpenFileDialog { Title = "이 PC에 저장된 민감정보 제거 JSON 선택", Filter = "JSON|*.json", Multiselect = false, AddToRecent = false };
         if (picker.ShowDialog(this) != true) return;
         try
@@ -108,16 +126,18 @@ internal sealed class OfflineApiInspectionWindow : Window
         { result.Text = "실제 HTTP 상태는 정수로 입력하세요. 업무 코드는 JSON 응답에서 따로 표시합니다."; return; }
         var http = int.TryParse(statusCode.Text.Trim(), out var code) ? code : (int?)null;
         var historicalHttp = int.TryParse(oldStatus.Text.Trim(), out var oldCode) ? oldCode : (int?)null;
-        result.Text = OfflineApiInspection.Inspect(new(contract.Text, method.Text, operation.Text, request.Text, http,
-            response.Text, business.Text.Trim(), correlation.Text.Trim(), evidence.Text,
+        result.Text = OfflineApiInspection.Inspect(new(contract.Text, method.Text, operation.Text, seededCapture?.Request ?? request.Text, http,
+            seededCapture != null ? seededCapture.Response ?? "" : response.Text, business.Text.Trim(), correlation.Text.Trim(), evidence.Text,
             oldRequest.Text, oldResponse.Text, historicalHttp)).Display();
     }
     private void Clear()
     {
+        seededCapture = null; request.IsReadOnly = response.IsReadOnly = statusCode.IsReadOnly = false; captureNotice.Text = "";
         foreach (var field in new[] { contract, request, response, evidence, oldRequest, oldResponse, method, operation, statusCode, oldStatus, business, correlation, result }) field.Clear();
     }
     private void SetExample()
     {
+        Clear();
         contract.Text = """
             {
               "type": "object",
@@ -142,6 +162,16 @@ internal sealed class OfflineApiInspectionWindow : Window
             """;
         evidence.Clear(); statusCode.Text = "200"; oldStatus.Text = "200"; business.Text = "/code"; correlation.Text = "/requestId";
         method.Text = "POST"; operation.Clear(); Run();
+    }
+    internal void VerifySeededDownstream()
+    {
+        if (seededCapture == null || !request.IsReadOnly || request.Text.Contains("outbound-private-id") || !contract.Text.Equals("") ||
+            statusCode.Text != "400") throw new IOException("Captured downstream visit exposed raw body or borrowed another contract.");
+        contract.Text = """{"required":["contentId"],"properties":{"contentId":{"type":"string"},"count":{"type":"integer"}},"additionalProperties":false}""";
+        inspect.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (!result.Text.Contains("HTTP: 400") || !result.Text.Contains("업무 코드: 300") || !result.Text.Contains("[일치] 요청") || result.Text.Contains("outbound-private-id") ||
+            !result.Text.Contains("실제 처리 효과: 미확인"))
+            throw new IOException("Structurally compliant actual downstream 400 erroneously inferred a failed field or processing.");
     }
     internal void VerifyFixture(string proof)
     {
