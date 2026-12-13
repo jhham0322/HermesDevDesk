@@ -54,6 +54,14 @@ public sealed partial class DeskController
             if (p.DailyQuotaClaimedAt != null) { p.BlockKind = "daily_quota_admission_review"; p.State = "자동 재개 접수 확인 필요"; p.Detail = "앱 종료 전 자동 재개를 시도했습니다. 실제 요청 결과 확인 전에는 재전송하지 않습니다."; continue; }
             if (p.BlockKind.Length > 0 || p.Operations.Any(o => o.NeedsReview))
             { p.State = "실행 결과 확인 필요"; p.Detail = "승인/외부 차단 또는 결과 미확인 실행을 보존했습니다. 자동 재실행하지 않습니다."; continue; }
+            // A bounded checkpoint with a saved TODO graph must wait for an
+            // explicit continuation, not replay the previous engine conversation.
+            if (p.ResumeIdentity.Length > 0 && !p.NeedsPlan && p.Items.Any(i => !i.Terminal))
+            {
+                p.State = "재개 대기";
+                p.Detail = "작업 모드에서 계속해를 보내면 저장된 작업표로 남은 단계만 이어갑니다.";
+                continue;
+            }
             try { await ResumeSavedProcessAsync(p.Id); }
             catch (Exception ex) { p.State = "연결 복구 필요"; p.Detail = ConnectionErrors.Describe(ex); }
         }

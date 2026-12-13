@@ -55,6 +55,19 @@ public partial class MainWindow
         var checkpoint = hasError ? "오류 및 중단 상세에서 보기" : process.Checkpoint;
         var detail = hasError ? "오류 및 중단 상세에서 보기" : process.Detail;
         processDetails.Text = $"최근 요청 계측(ms): 헤더 {usage?.HeadersMs} / 첫 유효 출력 {usage?.FirstUsefulOutputMs} / 전체 {usage?.TotalMs} · 버퍼 응답 {usage?.Buffered}\n예산: {process.Budget.MaxRounds}라운드 / {process.Budget.MaxMinutes}분 · 도구 횟수 상한 없음 / 사용 {process.ToolCalls}\n작업 요청 {process.TaskRequests} · 상태 조회 {process.StatusRequests} (중복 축약 {process.CompactStatusReplies}) · 입력 반려 {process.ValidationRejections}\n명령 요청 {process.CommandRequests} · 실제 전달 {process.CommandDispatches} · 저장 결과 재사용 {process.CommandCacheHits} · 무진전 {process.StagnantRounds}\n계측(ms): 도구 대기 {process.ToolQueueMs} / 실행 {process.ToolExecutionMs} / 자동 대기 {process.AutomaticWaitMs}\n작업 큐: {process.Items.Count(i => i.State == "verified")}개 검증 / {process.Items.Count(i => !i.Terminal)}개 미완료 · 내부 단계 {process.StageNumber}\n다음 항목: {WorkQueue.Next(process)?.Title}\n차단 구분: {process.BlockKind}\n재개 지점: {checkpoint}\n프로세스: {process.Id}\n프로젝트: {project?.Name}\n채팅: {task?.Title}\n상태: {process.State} / {task?.Status}\n실행 회차: {process.Round}\n시작: {process.Started.ToLocalTime():g}\n최근 변경: {process.Updated.ToLocalTime():g}\n\n목표\n{process.Goal}\n\n최근 결과·완료 검증 보고\n{detail}\n\n완료 근거는 모델의 검증 보고이며 호스트는 인용된 실행 근거의 출처를 확인합니다.";
+        if (process.RequirePlan)
+        {
+            var next = WorkQueue.Next(process);
+            var summary = $"원래 요청: {process.Goal}\n검증 완료: " +
+                string.Join(", ", process.Items.Where(i => i.State == "verified").Select(i =>
+                    $"{i.Id} ({(i.EvidenceId > 0 ? "#" + i.EvidenceId : i.ArtifactDigest[..Math.Min(i.ArtifactDigest.Length,12)])})"));
+            summary += next == null ? "\n실행 가능한 다음 항목 없음" : $"\n다음 TODO: {next.Id} · {next.Title}";
+            if (process.BlockKind.Length > 0 || process.Operations.Any(o => o.NeedsReview) ||
+                process.PausedForBudget || task != null && DeskController.NeedsTerminalCheck(task))
+                summary += $"\n확인 필요: {process.State} · {process.BlockKind} · {process.Detail}";
+            else if (process.State == "재개 대기") summary += "\n작업 모드에서 계속해로 이어갈 수 있습니다.";
+            processDetails.Text = summary + "\n\n" + processDetails.Text;
+        }
         if (usage?.PayloadUtf8Bytes is { } bytes)
             processDetails.AppendText($"\n실제 요청 {bytes:N0}바이트 · 전달한 도구 {usage.AdvertisedTools:N0}개 · 입력 토큰 {usage.Tokens.Input?.ToString("N0") ?? "미제공"}");
         if (usage?.InputPlusOutputReserve is { } reserved)
@@ -73,9 +86,14 @@ public partial class MainWindow
     {
         var root = Path.Combine(data, "process-project"); Directory.CreateDirectory(root); var project = desk.Register(root); var task = desk.NewTask(project, "프로세스 종료 검증");
         var process = new TaskProcess { TaskId = task.Id, Goal = "완료되지 않은 테스트 작업을 목록에서 종료한다.", State = "다음 실행 대기", Round = 2 };
+        process.RequirePlan = true;
+        process.Items.Add(new QueuedWork { Id = "proof", Title = "첫 산출물", State = "verified", EvidenceId = 19 });
+        process.Items.Add(new QueuedWork { Id = "next", Title = "남은 작업", State = "pending", DependsOn = ["proof"] });
         desk.State.Processes.Add(process); task.Status = "계속 실행 대기"; Projects.SelectedItem = project; Tasks.SelectedItem = task;
         InspectorTabs.SelectedItem = processTab; RefreshProcesses();
         if (!processList.Items.Contains(process) || !processDetails.Text.Contains(process.Goal)) throw new IOException("Process panel does not display run details");
+        if (!processDetails.Text.Contains("원래 요청: " + process.Goal) || !processDetails.Text.Contains("proof (#19)") ||
+            !processDetails.Text.Contains("다음 TODO: next · 남은 작업")) throw new IOException("Missing saved TODO proof or next step");
         await desk.StopProcessAsync(process.Id); RefreshProcesses();
         if (process.Active || process.State != "종료됨" || task.Status != "중단됨") throw new IOException("Process panel stop left the loop active");
         if (ContinueUntilComplete.IsChecked != false) throw new IOException("Work mode must be opt-in in composer");
@@ -101,6 +119,6 @@ public partial class MainWindow
         desk.Memory.Record(scope, task.Id, "fixed", "의존성 복구", "command", "fixed-two", true, "verified");
         LoadLearningErrors(); if (learningMethods.Items.Count != 1 || learningMethods.Items[0] is not ErrorRecord) throw new IOException("Error registry UI missing");
         LoadLearningRecoveries(); if (learningMethods.Items.Count != 1 || learningMethods.Items[0] is not RecoveryRecord) throw new IOException("Improvement registry UI missing");
-        File.WriteAllText(Path.Combine(data, "process-panel-report.json"), JsonSerializer.Serialize(new { passed = true, version = AppVersion.Current, checks = 9, operationReview = true, realModelCalls = 0, commandsExecuted = 0 }));
+        File.WriteAllText(Path.Combine(data, "process-panel-report.json"), JsonSerializer.Serialize(new { passed = true, version = AppVersion.Current, checks = 10, savedWorkList = true, operationReview = true, realModelCalls = 0, commandsExecuted = 0 }));
     }
 }

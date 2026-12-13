@@ -5,6 +5,7 @@ public sealed class TaskProcess
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string TaskId { get; set; } = "";
     public string ThreadId { get; set; } = "";
+    public string ResumeIdentity { get; set; } = "";
     public HashSet<string> CompletedTurnIds { get; set; } = new(StringComparer.Ordinal);
     public string Goal { get; set; } = "";
     public string State { get; set; } = "실행 중";

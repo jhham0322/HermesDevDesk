@@ -158,11 +158,14 @@ public sealed class StateStore
         foreach (var task in state.Tasks.Where(DeskController.IsRunning))
         {
             if (task.ThreadId is { Length: > 0 } && task.TurnId is { Length: > 0 } &&
-                (task.Status == "중단 중" || (task.Status == "실행 중" && task.Transcript.LastOrDefault() is
+                (task.Status == "중단 중" || state.Processes.Any(p => p.TaskId == task.Id && p.ThreadId == task.ThreadId &&
+                    p.ResumeIdentity.Length > 0 && (p.Active || p.State == "앱 종료로 중단됨")) ||
+                    (task.Status == "실행 중" && task.Transcript.LastOrDefault() is
                     { Kind: "에이전트", Stage: "완료" } last && last.TurnId == task.TurnId)))
             {
                 task.Status = task.Status == "중단 중" ? "종료 확인 필요" : "완료 확인 필요";
-                if (state.Processes.LastOrDefault(p => p.TaskId == task.Id && p.Active) is { } prior)
+                if (state.Processes.LastOrDefault(p => p.TaskId == task.Id &&
+                    (p.Active || p.State == "앱 종료로 중단됨" && p.ThreadId == task.ThreadId)) is { } prior)
                 {
                     prior.State = task.Status;
                     prior.Detail = "이전 실행의 종료를 확인하지 못했습니다. 작업 상태와 실행 기록을 확인하세요.";
