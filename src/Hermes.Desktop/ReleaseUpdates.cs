@@ -15,7 +15,19 @@ public partial class MainWindow
     private ReleaseUpdater.StagedUpdate? releasedInstaller;
     private CancellationTokenSource? releaseUpdateCancellation;
     private DispatcherTimer? releaseUpdateCheck;
-    private bool updateBusy, updateAfterExit;
+    private bool updateBusy, updateAfterExit, oneClickStarting, oneClickCommitted;
+    private Version? oneClickVersion;
+    private (Func<Func<bool>, Task<bool>> Handoff, Action Close)? oneClickSmoke;
+    private bool CanRequestOneClick => InstalledApp || oneClickSmoke != null;
+    private readonly DispatcherTimer oneClickTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private string InstallExecutable => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Programs", "HermesDevDesk", "App", "HermesDevDesk.exe");
+    private bool InstalledApp => string.Equals(Environment.ProcessPath, InstallExecutable, StringComparison.OrdinalIgnoreCase);
+    private bool HasUpdateBusyWork => connectingCompany || commandSubmitting || terminal.Running || computerGate.CurrentCount == 0 ||
+        browserRequests.Count != 0 || desk.State.Processes.Any(p => p.Active) ||
+        desk.State.Tasks.Any(DeskController.IsRunning) || desk.Approvals.Count != 0 ||
+        OwnedWindows.OfType<Window>().Any(window => window.IsVisible);
+
     private string updateStatus = "아직 확인하지 않았습니다.";
     private Version InstalledRelease => new(Version.Parse(AppVersion.Current).ToString(3));
     private string UpdateCache => Path.Combine(desk.DataDirectory, "release-updates");
@@ -29,9 +41,10 @@ public partial class MainWindow
         releaseUpdateCheck = new() { Interval = TimeSpan.FromHours(6) };
         releaseUpdateCheck.Tick += async (_, _) => await CheckReleaseUpdateAsync(true);
         releaseUpdateCheck.Start();
+        oneClickTimer.Tick += async (_, _) => await TryStartOneClickUpdateAsync();
         Closed += (_, _) =>
         {
-            releaseUpdateCheck.Stop();
+            releaseUpdateCheck.Stop(); oneClickTimer.Stop();
             releaseUpdateCancellation.Cancel();
             releaseUpdater.Dispose();
         };
@@ -82,7 +95,7 @@ public partial class MainWindow
         }
         catch (OperationCanceledException) when (releaseUpdateCancellation.IsCancellationRequested) { }
         catch (Exception ex) { updateStatus = ConnectionErrors.Describe(ex); }
-        finally { updateBusy = false; }
+        finally { updateBusy = false; RefreshUpdateRail(); }
     }
 
     private void RefreshUpdateRail()
@@ -90,7 +103,15 @@ public partial class MainWindow
         var available = releaseOffer is { } offer && offer.Version > InstalledRelease;
         UpdateRailButton.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
         var description = available ? $"업데이트 {releaseOffer!.Version}" : "업데이트";
-        UpdateRailButton.ToolTip = description;
+        var signed = releaseUpdater?.HasPublisherPin == true && releaseOffer?.SignedAssetsPublished == true;
+        UpdateRailButton.IsEnabled = !oneClickStarting && !oneClickCommitted && (oneClickVersion != null || signed && CanRequestOneClick);
+        UpdateRailButton.Content = oneClickCommitted ? "설치 준비 완료" : oneClickStarting ? "설치 준비 중" : oneClickVersion == null ? "업데이트"
+            : updateBusy || releasedInstaller?.Version != oneClickVersion ? "받는 중 · 취소" : "작업 대기 · 취소";
+        UpdateRailButton.ToolTip = !available ? description :
+            !signed ? $"{description}: 서명된 설치본이 없습니다." :
+            !CanRequestOneClick ? $"{description}: 정식 설치 앱에서만 원클릭 업데이트할 수 있습니다." :
+            oneClickVersion == null ? description :
+            $"{description}. {updateStatus} 버튼을 다시 누르면 예약을 취소합니다.";
         System.Windows.Automation.AutomationProperties.SetName(UpdateRailButton, description);
     }
 
@@ -115,6 +136,93 @@ public partial class MainWindow
         releaseOffer = null;
         Check(false);
         File.WriteAllText(Path.Combine(data, "update-rail-pass.txt"), "Hidden without offer; hidden at current version; visible above Settings with version when newer; hidden when cleared.");
+    }
+
+    private async void OneClickUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        if (closing || oneClickStarting || oneClickCommitted) return;
+        if (oneClickVersion != null)
+        {
+            ReleaseOneClickRequest("자동 설치 예약을 취소했습니다.");
+            return;
+        }
+        if (!CanRequestOneClick || releaseUpdater?.HasPublisherPin != true || releaseOffer is not { SignedAssetsPublished: true } offer) return;
+        oneClickVersion = offer.Version;
+        Footer.Text = updateStatus = $"업데이트 {offer.Version}: 서명 확인·다운로드 준비 중입니다.";
+        if (oneClickSmoke == null) oneClickTimer.Start();
+        RefreshUpdateRail();
+        await TryStartOneClickUpdateAsync();
+    }
+
+    private void ReleaseOneClickRequest(string reason)
+    {
+        oneClickVersion = null;
+        oneClickTimer.Stop();
+        Footer.Text = updateStatus = reason;
+        RefreshUpdateRail();
+    }
+
+    private async Task TryStartOneClickUpdateAsync()
+    {
+        if (closing || oneClickStarting || oneClickCommitted || updateBusy || oneClickVersion is not { } intended) return;
+        if (releaseUpdater?.HasPublisherPin != true || releaseOffer is not { SignedAssetsPublished: true } offer || offer.Version != intended)
+        {
+            ReleaseOneClickRequest("업데이트가 바뀌었습니다. 원하시면 새 버전으로 다시 요청하세요.");
+            return;
+        }
+        if (releasedInstaller?.Version != intended)
+        {
+            updateBusy = true;
+            try
+            {
+                Footer.Text = updateStatus = $"업데이트 {intended} 서명 확인 및 다운로드 중입니다.";
+                RefreshUpdateRail();
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(releaseUpdateCancellation!.Token);
+                timeout.CancelAfter(TimeSpan.FromMinutes(10));
+                releasedInstaller = await releaseUpdater.DownloadVerifiedAsync(offer, InstalledRelease, UpdateCache, timeout.Token);
+            }
+            catch (Exception ex)
+            {
+                if (oneClickVersion == intended && !closing)
+                    ReleaseOneClickRequest("업데이트를 준비하지 못했습니다. " + ConnectionErrors.Describe(ex));
+                return;
+            }
+            finally { updateBusy = false; RefreshUpdateRail(); }
+        }
+        if (closing || oneClickVersion != intended) return;
+        if (HasUpdateBusyWork)
+        {
+            var waiting = $"업데이트 {intended}: 작업이 끝나면 설치하고 다시 시작합니다. 버튼을 누르면 취소할 수 있습니다.";
+            if (updateStatus != waiting) Footer.Text = updateStatus = waiting;
+            RefreshUpdateRail();
+            return;
+        }
+        oneClickStarting = true;
+        Footer.Text = updateStatus = $"업데이트 {intended} 설치를 준비합니다.";
+        RefreshUpdateRail();
+        try
+        {
+            bool CanCommit() => !closing && oneClickVersion == intended && releaseOffer?.Version == intended && !HasUpdateBusyWork;
+            var ready = oneClickSmoke is { } fixture ? await fixture.Handoff(CanCommit)
+                : await LaunchVerifiedUpdateAsync(restart: true, canCommit: CanCommit);
+            if (!ready)
+            {
+                // A failed handoff must never close the running app. A fresh click downloads a new staged file.
+                releasedInstaller = null;
+                if (!closing && HasUpdateBusyWork && oneClickVersion == intended)
+                {
+                    Footer.Text = updateStatus = "새 작업이 시작되어 설치를 미뤘습니다.";
+                    return;
+                }
+                ReleaseOneClickRequest("업데이트 설치를 시작하지 못했습니다. 앱은 계속 사용할 수 있습니다.");
+                return;
+            }
+            oneClickCommitted = true;
+            oneClickTimer.Stop();
+            if (oneClickSmoke is { } smoke) smoke.Close();
+            else Close();
+        }
+        finally { oneClickStarting = false; if (!closing) RefreshUpdateRail(); }
     }
 
     private async void ReleaseUpdates_Click(object sender, RoutedEventArgs e)
@@ -143,56 +251,57 @@ public partial class MainWindow
 
     private bool PrepareUpdateOnNormalExit()
     {
-        if (releaseUpdater?.HasPublisherPin != true || connectingCompany || terminal.Running ||
-            desk.State.Processes.Any(p=>p.Active) || desk.State.Tasks.Any(DeskController.IsRunning) ||
-            desk.Approvals.Count != 0 || releasedInstaller is not { } ready || ready.Version != releaseOffer?.Version ||
+        if (releaseUpdater?.HasPublisherPin != true || HasUpdateBusyWork || oneClickStarting ||
+            releasedInstaller is not { } ready || ready.Version != releaseOffer?.Version ||
             ready.Version <= InstalledRelease) return false;
         try
         {
-            var install = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","HermesDevDesk","App","HermesDevDesk.exe");
             return ReleaseUpdater.EligibleForAutomaticInstall(releaseUpdater.HasPublisherPin, AutoInstallOptedIn(), true,
-                string.Equals(Environment.ProcessPath, install, StringComparison.OrdinalIgnoreCase), InstalledRelease, releaseOffer?.Version, ready.Version);
+                InstalledApp, InstalledRelease, releaseOffer?.Version, ready.Version);
         }
         catch (IOException) { return false; }
     }
 
-    private async Task LaunchVerifiedUpdateOnExitAsync()
+    private async Task<bool> LaunchVerifiedUpdateAsync(bool restart, Func<bool> canCommit)
     {
-        if (!updateAfterExit || releasedInstaller is not { } staged || releaseUpdater?.HasPublisherPin != true) return;
+        if (!InstalledApp || releasedInstaller is not { } staged || releaseUpdater?.HasPublisherPin != true) return false;
         try
         {
             var local = Path.GetFullPath(staged.Path);
-            if (Path.GetDirectoryName(local) != Path.GetFullPath(UpdateCache)) return;
+            if (Path.GetDirectoryName(local) != Path.GetFullPath(UpdateCache)) return false;
             Safety.RejectReparseAncestors(local);
             // Hold a read lock through the launch so the verified executable cannot
             // be replaced between the digest check and the loader's file open.
             using var file=new FileStream(local,FileMode.Open,FileAccess.Read,FileShare.Read);
-            if (file.Length!=staged.Bytes || !CryptographicOperations.FixedTimeEquals(SHA256.HashData(file), Convert.FromHexString(staged.Sha256))) return;
+            if (file.Length!=staged.Bytes || !CryptographicOperations.FixedTimeEquals(SHA256.HashData(file), Convert.FromHexString(staged.Sha256))) return false;
             var start=new ProcessStartInfo(local) { UseShellExecute=false, CreateNoWindow=true, WorkingDirectory=UpdateCache };
             start.ArgumentList.Add("/apply-update-v1");
             var parent = Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture);
             var prior = InstalledRelease.ToString(3);
             start.ArgumentList.Add(parent);
             start.ArgumentList.Add(prior);
+            if (restart) start.ArgumentList.Add("--restart");
             var ready=local+".update-ready";
             var consent=local+".update-continue";
-            if (File.Exists(ready) || File.Exists(consent)) return;
+            if (File.Exists(ready) || File.Exists(consent)) return false;
             using var process=Process.Start(start);
-            if (process == null) return;
+            if (process == null) return false;
             var deadline=Stopwatch.StartNew();
             while (!File.Exists(ready) && !process.HasExited && deadline.Elapsed < TimeSpan.FromSeconds(3))
                 await Task.Delay(25);
             Safety.RejectReparseAncestors(ready);
             if (!File.Exists(ready) || process.HasExited || new FileInfo(ready).Length > 64 ||
-                File.ReadAllText(ready) != parent+"/"+prior) return;
+                File.ReadAllText(ready) != parent+"/"+prior) return false;
+            if (!canCommit()) return false;
             Safety.RejectReparseAncestors(consent);
             var consentPart=consent+".part";
             Safety.RejectReparseAncestors(consentPart);
             using (var marker=new StreamWriter(new FileStream(consentPart,FileMode.CreateNew)))
                 marker.Write(parent+"/"+prior);
             File.Move(consentPart,consent);
+            return true;
         }
         catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
-        { AppLog.Write(ex,"apply-verified-release"); }
+        { AppLog.Write(ex,"apply-verified-release"); return false; }
     }
 }

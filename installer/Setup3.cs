@@ -8,19 +8,19 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-[assembly: AssemblyVersion("0.8.91.0")]
-[assembly: AssemblyFileVersion("0.8.91.0")]
+[assembly: AssemblyVersion("0.8.92.0")]
+[assembly: AssemblyFileVersion("0.8.92.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 internal static class Setup
 {
-    internal const string Version="0.8.91";
+    internal const string Version="0.8.92";
     internal static string Target=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","HermesDevDesk","App");
     [STAThread] static int Main(string[] args)
     {
         AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling",false);
         AppContext.SetSwitch("Switch.System.IO.BlockLongPaths",false);
         try {
-            if(args.Length==3&&args[0]=="/apply-update-v1"){ ApplySignedUpdate(args[1],args[2]);return 0; }
+            if((args.Length==3||args.Length==4&&args[3]=="--restart")&&args[0]=="/apply-update-v1"){ ApplySignedUpdate(args[1],args[2],args.Length==4);return 0; }
             if(args.Length==3&&args[0]=="/update-transaction-test"){ UpdateTransactionTests(args[1],args[2]);return 0; }
             if(args.Length==2&&args[0]=="/info"){File.WriteAllText(args[1],"{\"version\":\""+Version+"\",\"defaultTarget\":\""+Target.Replace("\\","\\\\")+"\"}");return 0;}
             if(args.Length==2&&args[0]=="/verify") { using(var z=Payload()){ var m=Manifest(z); Verify(z,m); File.WriteAllText(args[1],"PASS: "+m.Count+" embedded files SHA256 verified. No install.\n");} return 0;}
@@ -30,7 +30,7 @@ internal static class Setup
             if(args.Length==3&&args[0]=="/cleanup-test"){CleanupTests(args[1],args[2]);return 0;}
             if(args.Length>0)throw new IOException("Use /verify REPORT, /extract ABSOLUTE_PATH or /test-suite ISOLATED_PATH REPORT");
             Application.Run(new SetupForm(Target,false));return 0;
-        }catch(Exception e){if(args.Length>1&&(args[0]=="/verify"||args[0]=="/test-suite"||args[0]=="/cleanup-test"))File.WriteAllText(args[args.Length-1],"FAIL "+e);else if(args.Length==3&&args[0]=="/update-transaction-test")File.WriteAllText(args[2],"FAIL "+e);else if(args.Length==3&&args[0]=="/apply-update-v1")File.WriteAllText(Assembly.GetExecutingAssembly().Location+".result.txt","FAIL "+e.Message);else if(args.Length==2&&args[0]=="/extract")File.WriteAllText(Path.GetFullPath(args[1])+".install-error.txt",e.ToString());else if(args.Length==0)MessageBox.Show(e.Message);return 1;}
+        }catch(Exception e){if(args.Length>1&&(args[0]=="/verify"||args[0]=="/test-suite"||args[0]=="/cleanup-test"))File.WriteAllText(args[args.Length-1],"FAIL "+e);else if(args.Length==3&&args[0]=="/update-transaction-test")File.WriteAllText(args[2],"FAIL "+e);else if(args.Length>=3&&args[0]=="/apply-update-v1")File.WriteAllText(Assembly.GetExecutingAssembly().Location+".result.txt","FAIL "+e.Message);else if(args.Length==2&&args[0]=="/extract")File.WriteAllText(Path.GetFullPath(args[1])+".install-error.txt",e.ToString());else if(args.Length==0)MessageBox.Show(e.Message);return 1;}
     }
     static ZipArchive Payload(){var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("HermesPayload.zip");if(s==null)throw new IOException("Payload missing");return new ZipArchive(s,ZipArchiveMode.Read);}
     static string Hash(Stream s){using(var h=SHA256.Create())return BitConverter.ToString(h.ComputeHash(s)).Replace("-","").ToLowerInvariant();}
@@ -81,13 +81,17 @@ internal static class Setup
     static string UpdateLockName(string target) {
         using(var name=new MemoryStream(Encoding.UTF8.GetBytes(target.ToUpperInvariant())))return @"Local\HermesDevDesk.UpdateV1."+Hash(name);
     }
-    static void ApplySignedUpdate(string parentArg,string expectedVersion) {
+    static void ApplySignedUpdate(string parentArg,string expectedVersion,bool restart) {
+        ApplySignedUpdateAt(Target,parentArg,expectedVersion,restart,RestartInstalledApp);
+    }
+    // Kept private: production always supplies the fixed installation path and argument-free restart.
+    static void ApplySignedUpdateAt(string installationPath,string parentArg,string expectedVersion,bool restart,Action<string,string> restartApp) {
         int parentId;
         System.Version prior;
         if(!Int32.TryParse(parentArg,out parentId)||parentId<=0||!System.Version.TryParse(expectedVersion,out prior)||
             prior.Revision!=-1||prior.Build<0||new System.Version(Version).CompareTo(prior)<=0)
             throw new IOException("업데이트 버전 기준이 올바르지 않습니다.");
-        var target=Path.GetFullPath(Target);
+        var target=Path.GetFullPath(installationPath);
         Root(target);
         var app=FilePath(target,"HermesDevDesk.exe");
         using(var parent=System.Diagnostics.Process.GetProcessById(parentId)) {
@@ -107,12 +111,15 @@ internal static class Setup
                 throw new IOException("Hermes가 이 종료의 업데이트를 승인하지 않아 설치를 바꾸지 않았습니다.");
             if(!parent.WaitForExit(30000))throw new IOException("Hermes가 아직 실행 중이라 기존 설치를 바꾸지 않았습니다.");
         }
-        using(var gate=new Mutex(false,UpdateLockName(target))) {
+        string installedBackup=null;
+        bool eligibleToRestore=false;
+        try { using(var gate=new Mutex(false,UpdateLockName(target))) {
             try { if(!gate.WaitOne(0))throw new IOException("Hermes가 다시 실행 중이거나 업데이트가 진행 중입니다."); }
             catch(AbandonedMutexException){}
             try {
                 if(!OwnsInstallation(target)||System.Diagnostics.FileVersionInfo.GetVersionInfo(app).FileVersion!=prior.ToString(3)+".0")
                     throw new IOException("설치한 버전 또는 소유 표시가 달라 변경하지 않았습니다.");
+                eligibleToRestore=true;
                 var parentDir=Path.GetDirectoryName(target);
                 var id=Guid.NewGuid().ToString("N");
                 var stage=Path.Combine(parentDir,".hermes-update-v1-stage-"+id);
@@ -129,9 +136,32 @@ internal static class Setup
                 }
                 // No process is stopped and no user's data folder is read or copied.
                 SwapUpdate(target,stage,backup,ValidateInstalled);
-                File.WriteAllText(Assembly.GetExecutingAssembly().Location+".result.txt","OK "+Version+"\nPrevious app preserved at "+backup);
+                installedBackup=backup;
             } finally {gate.ReleaseMutex();}
+        } } catch {
+            // After accepted consent, reopen an unchanged/rolled back app only if its exact old version and ownership still match.
+            if(restart&&eligibleToRestore)try { restartApp(target,prior.ToString(3)); } catch(IOException) {} catch(System.ComponentModel.Win32Exception) {}
+            throw;
         }
+        File.WriteAllText(Assembly.GetExecutingAssembly().Location+".result.txt","OK "+Version+"\nPrevious app preserved at "+installedBackup);
+        if(restart) {
+            try { restartApp(target,Version); }
+            catch(Exception e) when(e is IOException||e is System.ComponentModel.Win32Exception) {
+                File.AppendAllText(Assembly.GetExecutingAssembly().Location+".result.txt","\nUpdated successfully but relaunch failed: "+e.Message);
+            }
+        }
+    }
+    static string RestartExecutable(string target,string version) {
+        var app=FilePath(target,"HermesDevDesk.exe");
+        if(!OwnsInstallation(target)||System.Diagnostics.FileVersionInfo.GetVersionInfo(app).FileVersion!=version+".0")
+            throw new IOException("Refusing to restart an unverified or unexpected app build.");
+        return app;
+    }
+    static void RestartInstalledApp(string target,string version) {
+        var app=RestartExecutable(target,version);
+        var info=new System.Diagnostics.ProcessStartInfo(app){WorkingDirectory=target,UseShellExecute=false};
+        using(var child=System.Diagnostics.Process.Start(info))
+            if(child==null)throw new IOException("Updated app could not be relaunched.");
     }
     static void SwapUpdate(string target,string stage,string backup,Action<string> validate) {
         Root(target);Root(stage);Root(backup);
@@ -426,7 +456,7 @@ internal sealed class SetupForm:Form{
     internal Button InstallButton=new Button{Text="새로 설치 / 재설치"},RemoveButton=new Button{Text="이 버전 제거"},CancelControl=new Button{Text="작업 취소",Enabled=false};
     internal Button LaunchButton=new Button{Text="설치한 "+Setup.Version+" 실행"};
     internal Task Last;internal string Error;internal bool Cancelled,CancelAfterProgress;internal int AutomaticLaunches;bool test;CancellationTokenSource cancellation;TextBox path=new TextBox();Label status=new Label();ProgressBar progress=new ProgressBar();
-    internal SetupForm(string target,bool testing){test=testing;Text="Hermes DevDesk 0.8.91 설치";Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);Width=700;Height=440;StartPosition=FormStartPosition.CenterScreen;MaximizeBox=false;
+    internal SetupForm(string target,bool testing){test=testing;Text="Hermes DevDesk 0.8.92 설치";Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);Width=700;Height=440;StartPosition=FormStartPosition.CenterScreen;MaximizeBox=false;
         Controls.Add(new Label{Left=24,Top=20,Width=640,Height=100,Text="독립 Windows 개발 에이전트 앱 · 사내 중계서버 연결\n.NET 런타임과 공식 CLI 포함. 실행 중인 이전 앱과 설치 파일 점유 프로세스를 강제 종료하고 App 폴더를 먼저 삭제한 뒤 새 파일을 설치합니다. 확인된 이전 설치 잔여 폴더도 정리합니다. 이력·설정은 별도 보존합니다.\n관리자 권한·방화벽·전역 설정 변경 없이 선택한 폴더에 설치합니다.\n회사 URL/모델명/API 키는 설치 후 앱에 직접 입력하세요."});
         path.SetBounds(24,130,530,28);path.Text=target;path.ReadOnly=true;var browse=new Button{Text="폴더 선택"};browse.SetBounds(565,128,100,30);browse.Enabled=false;browse.Click+=delegate{using(var d=new FolderBrowserDialog())if(d.ShowDialog(this)==DialogResult.OK)path.Text=d.SelectedPath;};
         progress.SetBounds(24,177,640,22);status.SetBounds(24,210,640,65);InstallButton.SetBounds(24,290,190,38);RemoveButton.SetBounds(237,290,190,38);CancelControl.SetBounds(450,290,215,38);var close=new Button{Text="닫기"};close.SetBounds(550,340,115,32);close.Click+=delegate{Close();};LaunchButton.SetBounds(24,340,190,32);

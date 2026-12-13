@@ -130,6 +130,15 @@ public partial class App : Application
                     catch (Exception ex) { File.WriteAllText(Path.Combine(data, "update-rail-error.txt"), ex.Message); await window.ShutdownController(); Shutdown(1); }
                 });
             }
+            else if (e.Args.Contains("--oneclick-update-smoke"))
+            {
+                window.Show();
+                window.Dispatcher.BeginInvoke(async () =>
+                {
+                    try { await window.RunOneClickUpdateSmoke(data); await window.ShutdownController(); Shutdown(0); }
+                    catch (Exception ex) { File.WriteAllText(Path.Combine(data, "oneclick-update-error.txt"), ex.ToString()); await window.ShutdownController(); Shutdown(1); }
+                });
+            }
             else if (e.Args.Contains("--dot-entry-smoke"))
             {
                 window.Show();
