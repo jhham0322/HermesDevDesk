@@ -16,31 +16,52 @@ public sealed partial class DeskController : IAsyncDisposable
     public string RegisteredModelChoice(ModelConnection model) => "등록 모델 · " + ModelChoice(model.Id, model.Settings.Deployment);
     public ModelConnection? FindRegisteredModelChoice(string choice) => State.ModelConnections.FirstOrDefault(c => RegisteredModelChoice(c) == choice);
     public bool IsChatGptPickerAction(string choice) => choice is ChatGptCatalogPending or ChatGptAccountChoice;
-    public string? DefaultChatGptModelChoice => oauthModelChoices.FirstOrDefault(p => p.Value == State.Provider.Deployment).Key ?? oauthModelChoices.Keys.FirstOrDefault();
+    private string? officialPickerAccount;
+    private readonly Dictionary<string, ChatGptModel> officialPicker = new(StringComparer.Ordinal);
+    private string? PickerAccount => State.Provider.IsChatGptPlanOAuth ? State.Provider.OAuthAccountId : State.LastChatGptPlanAccountId;
+    private ChatGptModel? CachedOfficialChoice(string choice) =>
+        PickerAccount != null && PickerAccount == officialPickerAccount ? officialPicker.GetValueOrDefault(choice) : null;
+    public int OfficialPickerCount => PickerAccount != null && PickerAccount == officialPickerAccount ? officialPicker.Count : 0;
+    public string? DefaultChatGptModelChoice => OfficialPickerCount == 0 ? null
+        : officialPicker.FirstOrDefault(p => p.Value.Slug == State.Provider.Deployment).Key ?? officialPicker.Keys.FirstOrDefault();
+    public IReadOnlyList<string>? OfficialPickerEfforts(string choice) => CachedOfficialChoice(choice)?.ReasoningEfforts;
     public async Task RefreshChatGptPlanCatalogAsync(CancellationToken cancellation = default)
     {
-        var id = State.Provider.OAuthAccountId;
-        if (!State.Provider.IsChatGptPlanOAuth || id == null) return;
+        var id = PickerAccount;
+        if (id == null) return;
         var catalog = await ChatGptPlan.ModelsAsync(id, cancellation);
         cancellation.ThrowIfCancellationRequested();
-        if (State.Provider.IsChatGptPlanOAuth && State.Provider.OAuthAccountId == id) SetChatGptPlanCatalog(catalog);
+        if (PickerAccount != id) return;
+        if (State.Provider.IsChatGptPlanOAuth) SetChatGptPlanCatalog(catalog);
+        else SetOfficialPicker(id, catalog);
     }
     public bool ChatGptPlanNeedsConnection => State.Provider.IsChatGptPlanOAuth && (!SubscriptionReady || oauthEngineExpires <= DateTimeOffset.UtcNow.AddMinutes(1));
-    internal void SetChatGptPlanCatalog(IEnumerable<ChatGptModel> catalog)
+    private void SetOfficialPicker(string account, IEnumerable<ChatGptModel> catalog)
     {
-        Models.Clear();
-        ModelEfforts.Clear();
-        oauthModelChoices.Clear();
+        officialPicker.Clear();
+        officialPickerAccount = account;
         foreach (var model in catalog.DistinctBy(model => model.Slug))
         {
             var label = model.DisplayName;
-            while (oauthModelChoices.ContainsKey(label) || IsChatGptPickerAction(label) || label.StartsWith("등록 모델 · ", StringComparison.Ordinal)) label = "GPT · " + label + " · " + model.Slug;
+            while (officialPicker.ContainsKey(label) || IsChatGptPickerAction(label) || label.StartsWith("등록 모델 · ", StringComparison.Ordinal))
+                label = "GPT · " + label + " · " + model.Slug;
+            officialPicker.Add(label, model);
+        }
+    }
+    internal void SetChatGptPlanCatalog(IEnumerable<ChatGptModel> catalog)
+    {
+        if (State.Provider.OAuthAccountId is not { } id) return;
+        SetOfficialPicker(id, catalog);
+        Models.Clear();
+        ModelEfforts.Clear();
+        oauthModelChoices.Clear();
+        foreach (var (label, model) in officialPicker)
+        {
             oauthModelChoices.Add(label, model.Slug);
             Models.Add(model.Slug);
             ModelEfforts[model.Slug] = model.ReasoningEfforts?.ToList() ?? [];
         }
     }
-
     internal void MergeChatGptEffortMetadata(JsonElement bundled)
     {
         if (bundled.ValueKind != JsonValueKind.Object || bundled.Property("data") is not { ValueKind: JsonValueKind.Array } models) return;
@@ -131,8 +152,11 @@ public sealed partial class DeskController : IAsyncDisposable
     {
         get
         {
-            if (State.Provider.IsChatGptPlanOAuth) return (oauthModelChoices.Count > 0 ? oauthModelChoices.Keys.AsEnumerable() : [ChatGptCatalogPending])
-                .Concat(State.ModelConnections.Select(RegisteredModelChoice)).ToArray();
+            if (PickerAccount != null)
+            {
+                var official = OfficialPickerCount > 0 ? officialPicker.Keys.AsEnumerable() : [ChatGptCatalogPending, ChatGptAccountChoice];
+                return official.Concat(State.ModelConnections.Select(RegisteredModelChoice)).ToArray();
+            }
             if (State.Provider.Mode != ConnectionMode.CompanyApi) return Models.Concat(State.ModelConnections.Select(RegisteredModelChoice)).Distinct().ToArray();
             var names = new List<string>();
             if (HasPendingModel) names.Add(State.PendingModel);
@@ -141,7 +165,6 @@ public sealed partial class DeskController : IAsyncDisposable
             if (!string.IsNullOrWhiteSpace(State.Provider.Deployment) && !registered.Contains(State.Provider.Deployment)) names.Add(State.Provider.Deployment);
             names.AddRange(SavedModels.Where(m => !registered.Contains(m)));
             names.AddRange(Models.Where(m => !registered.Contains(m)));
-            if (State.LastChatGptPlanAccountId != null) names.Add(ChatGptAccountChoice);
             return names.Distinct().ToArray();
         }
     }

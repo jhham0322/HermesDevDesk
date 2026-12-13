@@ -115,7 +115,15 @@ internal static class ChatGptPlanTests
             check(!desk.SelectModelForNewRequest("company-fixture") && desk.State.Provider.IsChatGptPlanOAuth, "Undecorated model names cannot silently switch providers");
             check(desk.ExportModelConnections()==saved,"OAuth connection leaves existing company model export unchanged");
             check(desk.SelectModelForNewRequest(registered)&&!desk.State.Provider.IsChatGptPlanOAuth&&desk.ExportModelConnections()==saved,"Explicit registered selection switches provider without converting credentials");
-            check(desk.DisplayModels.Contains(DeskController.ChatGptAccountChoice) && desk.State.LastChatGptPlanAccountId == account.Id, "Returning to saved ChatGPT account does not require re-entering registration");
+            check(desk.DisplayModels.SequenceEqual(new[]{"OpenAI model", "Other model", registered}), "Local mode keeps the last verified ChatGPT catalog above explicitly labeled registered models");
+            check(desk.DeploymentForChoice("Other model") == "other-oauth", "Official model labels resolve independently of the current local provider");
+            check(desk.SelectModelForNewRequest("Other model") && desk.State.Provider.IsChatGptPlanOAuth &&
+                desk.State.Provider.OAuthAccountId == account.Id && desk.State.Provider.Deployment == "other-oauth",
+                "Selecting an official label from local mode activates only its original authorized account");
+            check(desk.ExportModelConnections()==saved, "Selecting official again preserves the local model and its settings");
+            desk.State.LastChatGptPlanAccountId=null;
+            desk.Configure(new ProviderSettings{Endpoint="https://company.invalid/v1",Deployment="company-fixture",Protocol=ProviderProtocol.GatewayResponses,Authentication=ProviderAuth.None,UseAdvancedSettings=true});
+            check(!desk.DisplayModels.Contains("OpenAI model"), "A disconnected account's catalog is not available");
             check(desk.ModelEfforts.Count == 0, "Switching provider discards previously selected OAuth efforts");
         }
         var emptyRoot=Path.Combine(root,"owned-oauth-restart");

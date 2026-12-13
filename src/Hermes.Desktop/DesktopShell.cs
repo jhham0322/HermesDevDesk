@@ -163,7 +163,7 @@ public partial class MainWindow
         var choice = Model.SelectedItem as string ?? "";
         var model = desk.DeploymentForChoice(choice);
         var options = new List<string> { "기본" };
-        if (desk.FindRegisteredModelChoice(choice) == null && desk.ModelEfforts.TryGetValue(model, out var supported)) options.AddRange(supported);
+        if (desk.FindRegisteredModelChoice(choice) == null) { if (desk.State.Provider.IsChatGptPlanOAuth && desk.ModelEfforts.TryGetValue(model, out var supported)) options.AddRange(supported); else if (desk.OfficialPickerEfforts(choice) is { } official) options.AddRange(official); else if (desk.ModelEfforts.TryGetValue(model, out var active)) options.AddRange(active); }
         var prior = effortModelChoice == choice ? Effort.SelectedItem as string : null;
         effortModelChoice = choice;
         if (!Effort.Items.Cast<string>().SequenceEqual(options)) Effort.ItemsSource = options;

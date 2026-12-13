@@ -64,7 +64,7 @@ public sealed partial class DeskController
         ?? State.ModelConnections.FirstOrDefault(c => c.Id == choice)
         ?? State.ModelConnections.FirstOrDefault(c => c.Settings.Deployment == choice);
 
-    public string DeploymentForChoice(string choice) => FindRegisteredModelChoice(choice)?.Settings.Deployment ?? (State.Provider.IsChatGptPlanOAuth ? oauthModelChoices.GetValueOrDefault(choice, choice)
+    public string DeploymentForChoice(string choice) => FindRegisteredModelChoice(choice)?.Settings.Deployment ?? CachedOfficialChoice(choice)?.Slug ?? (State.Provider.IsChatGptPlanOAuth ? oauthModelChoices.GetValueOrDefault(choice, choice)
         : State.Provider.Mode != ConnectionMode.CompanyApi
         ? choice : FindModelChoice(choice)?.Settings.Deployment ?? choice);
 
@@ -109,6 +109,11 @@ public sealed partial class DeskController
 
     public bool SelectModelForNewRequest(string choice)
     {
+        if (!State.Provider.IsChatGptPlanOAuth && CachedOfficialChoice(choice) is { } official && PickerAccount is { } account)
+        {
+            Configure(new ProviderSettings { Mode = ConnectionMode.ExistingChatGptCli, OAuthAccountId = account, Deployment = official.Slug });
+            return true;
+        }
         var selected = FindRegisteredModelChoice(choice) ?? (State.Provider.Mode == ConnectionMode.CompanyApi ? FindModelChoice(choice) : null);
         if (selected == null) return false;
         if (ActiveModelConnection?.Id == selected.Id && !HasPendingModel) return true;

@@ -43,7 +43,7 @@ public partial class MainWindow : Window
         Refresh(); RefreshFiles(); Closing += Window_Closing;
         Loaded += async (_, _) =>
         {
-            if (!desk.State.Provider.IsChatGptPlanOAuth) return;
+            if (!desk.State.Provider.IsChatGptPlanOAuth && desk.State.LastChatGptPlanAccountId == null) return;
             await Guard(RefreshChatGptComposerAsync, "chatgpt-model-list", showDialog: false);
         };
         draftTimer.Tick += (_, _) => ProcessDrafts(); draftTimer.Start(); ProcessDrafts();
@@ -79,7 +79,7 @@ public partial class MainWindow : Window
             var oauthAccount = desk.State.Provider.OAuthAccountId;
             var accountChanged = displayedChatGptAccountId != oauthAccount;
             displayedChatGptAccountId = oauthAccount;
-            var activeChoice = activeConnection == null ? null : desk.ModelChoice(activeConnection.Id, activeConnection.Settings.Deployment);
+            var activeChoice = activeConnection == null ? null : desk.DisplayModels.Contains(desk.RegisteredModelChoice(activeConnection)) ? desk.RegisteredModelChoice(activeConnection) : desk.ModelChoice(activeConnection.Id, activeConnection.Settings.Deployment);
             var selected = desk.HasPendingModel ? desk.State.PendingModel : accountChanged && oauthMode
                 ? desk.DefaultChatGptModelChoice : activeChanged && activeChoice != null ? activeChoice : Model.SelectedItem as string;
             if (!Model.Items.Cast<string>().SequenceEqual(visibleModels)) Model.ItemsSource = visibleModels;
@@ -361,7 +361,7 @@ public partial class MainWindow : Window
         await desk.RefreshChatGptPlanCatalogAsync();
         Refresh();
         Footer.Text = desk.DefaultChatGptModelChoice == null ? "이 계정에서 사용할 수 있는 ChatGPT 모델이 없습니다. ChatGPT 계정을 확인하세요."
-            : $"ChatGPT 모델 {desk.Models.Count}개 · 등록한 모델은 별도 표시됩니다.";
+            : $"ChatGPT 모델 {desk.OfficialPickerCount}개 · 등록한 모델은 별도 표시됩니다.";
     }
 
     private async void Start_Click(object sender, RoutedEventArgs e) => await Guard(async () =>
