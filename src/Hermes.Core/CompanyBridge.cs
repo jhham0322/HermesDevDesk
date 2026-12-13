@@ -24,12 +24,22 @@ public sealed class CompanyBridge : IAsyncDisposable
         public string Model { get; } = model;
         public bool TextOnly { get; } = textOnly;
         public bool StructuredWork { get; } = structuredWork;
+        public volatile bool FinalReplyOnly;
+        public volatile bool PlanOnly;
         public string TurnId { get; set; } = "";
         public CancellationTokenSource Operation { get; } = new();
     }
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, TaskContext> tasks = new();
     public Uri TaskBaseUri(string id) => new(server.BaseUri.AbsoluteUri.TrimEnd('/') + "/tasks/" + Uri.EscapeDataString(id) + "/v1");
     public void SetTurn(string id, string turn) { if (tasks.TryGetValue(id, out var context)) context.TurnId = turn; }
+    internal void SetPlanOnly(string id, bool enabled)
+    {
+        if (tasks.TryGetValue(id, out var context) && context.StructuredWork) context.PlanOnly = enabled;
+    }
+    internal void SetFinalReplyOnly(string id, bool enabled)
+    {
+        if (tasks.TryGetValue(id, out var context) && context.StructuredWork) context.FinalReplyOnly = enabled;
+    }
     public void ForgetTask(string id) { if (tasks.TryRemove(id, out var context)) { context.Operation.Cancel(); context.Operation.Dispose(); } }
     public void CancelTask(string id) { if (tasks.TryGetValue(id, out var context)) context.Operation.Cancel(); }
     private readonly HashSet<string> availableModels = new(StringComparer.Ordinal);
@@ -157,7 +167,21 @@ public sealed class CompanyBridge : IAsyncDisposable
             }
             ChatAdaptation? adaptation = settings.IsChat ? ChatAdapter.Request(body) : null;
             AnthropicAdaptation? anthropic = settings.IsAnthropic ? AnthropicAdapter.Request(body, settings.MaxOutputTokens) : null;
-            var payload = (anthropic?.Body ?? adaptation?.Body ?? body).ToJsonString();
+            var outbound = anthropic?.Body ?? adaptation?.Body ?? body;
+            // Keep historical tool/result pairs intact. The Chat adapter has already resolved
+            // tool namespaces, and recovery has classified history using the original catalog.
+            if (adaptation != null && context?.StructuredWork == true && outbound["tools"] is JsonArray catalog)
+            {
+                if (context.FinalReplyOnly) outbound.Remove("tools");
+                else if (context.PlanOnly)
+                {
+                    var planner = catalog.OfType<JsonObject>().SingleOrDefault(t => t["function"]?["name"]?.GetValue<string>() == "hermes_task");
+                    if (planner != null) outbound["tools"] = new JsonArray(planner.DeepClone());
+                }
+            }
+            var payload = outbound.ToJsonString();
+            entry.AdvertisedTools = (outbound["tools"] as JsonArray)?.Count ?? 0;
+            entry.PayloadUtf8Bytes = Encoding.UTF8.GetByteCount(payload);
             using var response = await TransientHttp.Send(http, () =>
             {
                 var request = Request(HttpMethod.Post, settings.RequestUri(false, testLoopback));

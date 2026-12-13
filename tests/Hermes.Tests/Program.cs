@@ -110,6 +110,8 @@ if (args.Contains("--response-recovery")) { await ResponseRecoveryTests.Run(Path
 if (args.Contains("--completion-stream-only")) { await CompletionStreamTests.Run(Path.Combine(baseDir,"completion-stream-only"),(ok,label)=>{if(!ok)throw new IOException(label);Console.WriteLine("PASS: "+label);});await ResponseWaitingTests.Run(baseDir,(ok,label)=>{if(!ok)throw new IOException(label);Console.WriteLine("PASS: "+label);});return; }
 if (args.Contains("--stage3-probe")) { await ResponseRecoveryTests.Probe(Path.Combine(baseDir,"stage3-probe"));return; }
 if (args.Contains("--command-diagnostics")) { await CommandDiagnosticsTests.Run(Path.Combine(baseDir,"command-diagnostics"),(ok,label)=>{if(!ok)throw new IOException(label);Console.WriteLine("PASS: "+label);},args.Contains("--javac")?args[Array.IndexOf(args,"--javac")+1]:null);return; }
+if (args.Contains("--official-assertion-revision")) { await AssertionRevisionTests.Run(Path.Combine(baseDir,"owned-revision"),args[Array.IndexOf(args,"--codex")+1]); return; }
+if (args.Contains("--dispatch-feedback")) { await DispatchFeedbackTests.Run(Path.Combine(baseDir,"dispatch")); return; }
 if (args.Contains("--queue-command-validation")) { await QueueCommandValidationTests.Run(Path.Combine(baseDir,"queue-command-validation"),(ok,label)=>{if(!ok)throw new IOException(label);Console.WriteLine("PASS: "+label);});return; }
 if (args.Contains("--continuation-queue")) {
 await ContinuationQueueTests.Run(Path.Combine(baseDir, "continuation-queue"), (ok,label) => { if (!ok) throw new Exception(label); Console.WriteLine("PASS: " + label); }); return; }

@@ -49,8 +49,20 @@ public partial class App : Application
         {
             var dataIndex = Array.IndexOf(e.Args, "--data-dir");
             var data = dataIndex >= 0 && e.Args.Length > dataIndex + 1 ? e.Args[dataIndex + 1] : Hermes.Core.AppProfiles.Resolve(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HermesDevDesk"));
+            // A synthetic desktop run must not read the user's shared Office data.
+            if (e.Args.Contains("--isolated-fixture"))
+            {
+                if (dataIndex < 0 || dataIndex + 1 >= e.Args.Length || !Path.IsPathFullyQualified(data))
+                    throw new InvalidOperationException("An isolated fixture requires an explicit absolute --data-dir.");
+                OfficeAddinMonitor.FixtureRoot = Path.Combine(Path.GetFullPath(data), "fixture-office");
+            }
             Hermes.Core.AppLog.Configure(data);
             var window = new MainWindow(data); MainWindow = window;
+#if HERMES_LOCAL_QA
+            if (e.Args.Contains("--owned-local-send") && OfficeAddinMonitor.FixtureRoot != null)
+            { window.Show(); window.Dispatcher.BeginInvoke(async () => { try { await window.RunOwnedLocalSend(data); await window.ShutdownController(); Shutdown(0); } catch (Exception ex) { File.WriteAllText(Path.Combine(data, "wpf-error.txt"), ex.ToString()); await window.ShutdownController(); Shutdown(1); } }); }
+            else
+#endif
             if (e.Args.Contains("--ui-response-benchmark"))
             { window.Show(); window.Dispatcher.BeginInvoke(async () => { try { await window.RunUiResponseBenchmark(data); await window.ShutdownController(); Shutdown(0); } catch(Exception ex) { File.WriteAllText(Path.Combine(data,"ui-response-error.txt"),ex.ToString()); await window.ShutdownController(); Shutdown(1); } }); }
             else if (e.Args.Contains("--chatgpt-plan-ui-smoke"))

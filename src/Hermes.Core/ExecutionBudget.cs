@@ -64,14 +64,24 @@ public sealed partial class DeskController
     }
     private void ReserveManagedTool(WorkItem task)
     {
+        CheckManagedTool(task);
+        if (ActiveProcess(task) is { } process) process.ToolCalls++;
+    }
+    private void CheckManagedTool(WorkItem task)
+    {
         if (ActiveProcess(task) is not { } process) return;
         if (process.BlockKind is "permission_denied" or "provider_limit_or_denial") throw new HermesException("거절·외부 제한 조건이 해결되기 전에는 자동 재시도하지 않습니다.");
-        if (process.RequirePlan && process.Requirements.Any(r => r.Id == "initial" && !r.Planned)) throw new HermesException("도구 실행 전에 작업 계획을 저장하세요.");
+        if (process.RequirePlan && process.Requirements.Any(r => r.Id == "initial" && !r.Planned)) throw new DispatchRejection("plan_required", "items", "hermes_task.plan", "도구 실행 전에 작업 계획을 저장하세요. For read-only lookup of unknown text use one kind=answer, read then deliver your final answer directly. Never guess expectedOutput.");
         var reason = process.Budget.Reason(process, false, DateTime.UtcNow);
         if (reason.Length > 0 && TryAdvanceStage(task, process, reason)) reason = "";
-        if (process.Items.Count > 0 && !process.Items.Any(i => i.State == "running")) throw new HermesException("먼저 다음 미완료 항목을 start_item으로 선택하세요. 완료 항목을 다시 실행하지 않습니다.");
+        if (process.Items.Count > 0 && !process.Items.Any(i => i.State == "running"))
+        {
+            if (process.Operations.Any(o => o.NeedsReview)) throw new HermesException("결과가 미확인인 실행이 있습니다. 부작용을 다시 실행하지 말고 실제 상태를 확인하세요.");
+            if (WorkQueue.AllVerified(process))
+                throw new DispatchRejection("already_verified", "itemId", "final_answer", "계획한 항목 검증이 끝났습니다. 반복 실행하거나 다시 검증하지 말고 사용자에게 결과를 전달하세요.");
+            throw new DispatchRejection("no_running_item", "itemId", process.NeedsPlan ? "hermes_task.plan" : "follow_next", "다음 미완료 항목을 확인하세요. 완료 항목을 다시 실행하지 않습니다.");
+        }
         if (reason.Length > 0) { process.BudgetReason = reason; throw new HermesException("예산 도달: 새 도구 실행을 보류했습니다. 완료가 아닙니다. 현재 결과와 재개 지점을 보고하세요. " + reason); }
-        process.ToolCalls++;
     }
     public async Task ResumeBudgetAsync(string id)
     {

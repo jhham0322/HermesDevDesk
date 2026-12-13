@@ -23,6 +23,15 @@ public sealed class TaskProcess
     public int Round { get; set; } = 1;
     public ExecutionBudget Budget { get; set; } = new();
     public int ToolCalls { get; set; }
+    public int TaskRequests { get; set; }
+    public int StatusRequests { get; set; }
+    public int CompactStatusReplies { get; set; }
+    public int CommandRequests { get; set; }
+    public int CommandDispatches { get; set; }
+    public int CommandCacheHits { get; set; }
+    public int ValidationRejections { get; set; }
+    internal TestRecheck? PendingRecheck { get; set; }
+    internal string LastQueueReplyDigest { get; set; } = "";
     public int ObservedToolResults { get; set; }
     public int StagnantRounds { get; set; }
     public string LastProgressDigest { get; set; } = "";

@@ -63,6 +63,9 @@ public sealed record OperationResolution(string PreviousState, string PreviousRe
 public enum RequirementChange { Append, CancelPending, ReplacePending }
 public static class WorkQueue
 {
+    internal static bool AllVerified(TaskProcess process) => !process.NeedsPlan && process.Items.Count > 0 &&
+        process.Requirements.All(r => r.Planned && !r.HasPendingAttachments) && process.Items.All(i => i.Terminal) &&
+        process.Items.Any(i => i.State == "verified") && !process.Operations.Any(o => o.NeedsReview);
     public static QueuedWork? Next(TaskProcess process) => process.Items.Where(i => i.State is "pending" or "running")
         .Where(i => i.DependsOn.All(d => process.Items.Single(x => x.Id == d).State == "verified"))
         .OrderBy(i => i.State == "running" ? 0 : 1).ThenBy(i => i.Priority).ThenBy(i => process.Items.IndexOf(i)).FirstOrDefault();
@@ -168,6 +171,7 @@ public sealed partial class DeskController
         var p = ActiveProcess(task) ?? State.Processes.LastOrDefault(x => x.TaskId == task.Id && x.ContinuationEnabled && x.State != "완료") ?? throw new HermesException("이어갈 작업이 없습니다.");
         if (!Enum.IsDefined(change)) throw new HermesException("요구 변경 모드를 확인하세요.");
         text = ExecutionMemory.Clean(text, 100000); if (text.Length == 0) throw new HermesException("요구 내용을 입력하세요.");
+        company?.SetFinalReplyOnly(task.Id, false);
         if (change != RequirementChange.Append)
             foreach (var item in p.Items.Where(i => !i.Terminal)) item.State = change == RequirementChange.CancelPending ? "cancelled" : "superseded";
         p.Decision = null; p.DecisionTurnId = ""; p.StagnantRounds = 0;
@@ -175,18 +179,46 @@ public sealed partial class DeskController
         if (change == RequirementChange.CancelPending) { p.NeedsPlan = false; p.Checkpoint = "사용자가 미완료 항목을 취소했습니다. 완료된 산출물은 보존합니다."; SaveCheckpoint(p); return "cancelled"; }
         var requirement = new WorkRequirement { Text = text, Planned = task.ThreadLearningVersion == 1, PendingImages = images?.ToList() ?? [], PendingFiles = files?.ToList() ?? [], PendingSkills = skills?.ToList() ?? [] }; p.Requirements.Add(requirement); p.NeedsPlan = task.ThreadLearningVersion != 1; p.Updated = DateTime.UtcNow; SaveCheckpoint(p); return requirement.Id;
     }
+    private static string QueueReply(TaskProcess p, string? turnId, int offset, bool compact)
+    {
+        var summary = WorkQueue.Summary(p, offset);
+        var digest = ExecutionBudget.Digest([turnId ?? "", summary]);
+        if (compact && digest == p.LastQueueReplyDigest)
+        {
+            p.CompactStatusReplies++;
+            var next = WorkQueue.Next(p);
+            return JsonSerializer.Serialize(new
+            {
+                state = "unchanged", itemId = next?.Id, itemState = next?.State,
+                hint = WorkQueue.AllVerified(p) ? "All planned checks passed. Deliver the final answer now." :
+                    "Do not poll; use the previous queue. Explicit offset=0 returns the full first page."
+            });
+        }
+        p.LastQueueReplyDigest = digest;
+        return summary;
+    }
     private string ManageWorkQueue(WorkItem task, TaskProcess p, JsonElement args)
     {
         var action = args.Text("action");
-        if (action == "status") return WorkQueue.Summary(p, Math.Max(0, args.Property("offset")?.GetInt32() ?? 0));
+        if (action == "status")
+        {
+            p.StatusRequests++;
+            var offset = 0;
+            var explicitOffset = args.Property("offset");
+            if (explicitOffset is { } page && (page.ValueKind != JsonValueKind.Number || !page.TryGetInt32(out offset) || offset < 0))
+                throw new DispatchRejection("status_offset", "offset", "correct_input", "offset은 0 이상의 정수입니다.");
+            return QueueReply(p, task.TurnId, offset, compact: explicitOffset == null);
+        }
         if (action == "read_request") { var r = p.Requirements.SingleOrDefault(r => r.Id == args.Text("requestId")) ?? throw new HermesException("요구 ID를 확인하세요."); var offset = Math.Clamp(args.Property("offset")?.GetInt32() ?? 0, 0, r.Text.Length); return r.Text.Substring(offset, Math.Min(8000, r.Text.Length - offset)); }
         if (action == "plan")
         {
+            if (p.RequirePlan && WorkQueue.AllVerified(p))
+                throw new DispatchRejection("already_verified", "items", "final_answer", "저장된 요구의 검증이 모두 끝났습니다. 반복 계획 대신 결과를 전달하세요.");
             if (args.Property("items") is not { ValueKind: JsonValueKind.Array } plan || plan.GetArrayLength() is < 1 or > 200)
-                throw new HermesException("plan의 items에 1~200개 작업 항목을 입력하세요.");
+                throw new DispatchRejection("plan_items", "items", "correct_plan", "plan의 items에 1~200개 작업 항목을 입력하세요.");
             List<QueuedWork> incoming;
             try { incoming = plan.Deserialize<List<QueuedWork>>(new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!; }
-            catch (JsonException ex) { throw new HermesException($"작업 계획 JSON 형식을 확인하세요. 오류 위치: {ex.Path}", ex); }
+            catch (JsonException ex) { throw new DispatchRejection("plan_format", "items", "correct_plan", $"작업 계획 JSON 형식을 확인하세요. 오류 위치: {ex.Path}"); }
             if (incoming.Any(item => item == null))
                 throw new HermesException("plan의 items에는 빈 항목을 넣을 수 없습니다.");
             var candidate = JsonSerializer.Deserialize<List<QueuedWork>>(JsonSerializer.Serialize(p.Items))!;
@@ -203,20 +235,36 @@ public sealed partial class DeskController
                 if (item.Artifacts.Any(artifact => artifact == null))
                     throw new HermesException($"작업 항목 '{item.Id}': artifacts에는 빈 항목을 넣을 수 없습니다.");
                 foreach (var artifact in item.Artifacts) { artifact.Path = ExecutionMemory.Clean(artifact.Path ?? "", 1000); artifact.Contains = ExecutionMemory.Clean(artifact.Contains ?? "", 4000); }
-                if (!p.Requirements.Any(r => r.Id == item.RequestId)) throw new HermesException("원문 요구 ID를 확인하세요.");
+                if (!p.Requirements.Any(r => r.Id == item.RequestId)) throw new DispatchRejection("request_id", "items.requestId", "use_request_id", "원문 요구 ID를 확인하세요. For the original request omit requestId or use initial.");
                 var existing = candidate.SingleOrDefault(i => i.Id == item.Id);
-                if (existing != null) { if (existing.RequestId != item.RequestId || existing.Title != item.Title || existing.Acceptance != item.Acceptance || existing.Kind != item.Kind || existing.ExpectedOutput != item.ExpectedOutput || JsonSerializer.Serialize(existing.Artifacts) != JsonSerializer.Serialize(item.Artifacts) || !existing.DependsOn.SequenceEqual(item.DependsOn)) throw new HermesException("기존 작업의 완료 조건을 덮어쓸 수 없습니다. 명시적 요구 변경은 새 ID로 추가하세요."); if (!existing.Terminal) existing.Priority = item.Priority; }
+                if (existing != null) { if (existing.RequestId != item.RequestId || existing.Title != item.Title || existing.Acceptance != item.Acceptance || existing.Kind != item.Kind || existing.ExpectedOutput != item.ExpectedOutput || JsonSerializer.Serialize(existing.Artifacts) != JsonSerializer.Serialize(item.Artifacts) || !existing.DependsOn.SequenceEqual(item.DependsOn)) throw new DispatchRejection("immutable_item", "items.id", "follow_next", "기존 작업의 완료 조건을 덮어쓸 수 없습니다. 임의로 대체 작업을 추가하지 마세요."); if (!existing.Terminal) existing.Priority = item.Priority; }
                 else { item.State = "pending"; item.EvidenceId = item.EvidenceStart = 0; item.Started = null; item.TranscriptStart = 0; item.Verification = item.ArtifactDigest = ""; candidate.Add(item); }
             }
-            WorkQueue.Validate(candidate); p.Items = candidate;
+            try { WorkQueue.Validate(candidate); }
+            catch (HermesException ex) { throw new DispatchRejection("invalid_plan", "items", "correct_plan", ex.Message); }
+            // Reject a bad output path before saving an uneditable plan. Keep the
+            // verification-time Resolve as well: the filesystem can change.
+            foreach (var item in incoming.Where(i => i.Kind == "artifact"))
+            foreach (var file in item.Artifacts)
+            {
+                try { Safety.Resolve(Project(task).Root, file.Path); }
+                catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or UnauthorizedAccessException)
+                {
+                    throw new DispatchRejection("artifact_path", "items.artifacts.path", "use_project_relative_path",
+                        $"항목 '{item.Id}': 프로젝트 안의 상대 파일 경로가 필요합니다. " + ex.Message);
+                }
+            }
+            p.Items = candidate;
             foreach (var request in p.Requirements.Where(r => candidate.Any(i => i.RequestId == r.Id && i.State != "superseded"))) request.Planned = true;
             p.NeedsPlan = p.Requirements.Any(r => !r.Planned); p.Decision = null;
             if (p.RequirePlan && !p.NeedsPlan && WorkQueue.Next(p) is { } first) StartQueueItem(task, p, first);
             SaveCheckpoint(p);
-            return WorkQueue.Summary(p);
+            company?.SetPlanOnly(task.Id, p.NeedsPlan);
+            return QueueReply(p, task.TurnId, 0, compact: false);
         }
-        var selected = p.Items.SingleOrDefault(i => i.Id == args.Text("itemId")) ?? throw new HermesException("작업 항목 ID를 확인하세요.");
-        if (selected.State == "verified") return "이미 검증 완료된 항목입니다. 부작용을 다시 실행하지 마세요. " + selected.Verification;
+        var selected = p.Items.SingleOrDefault(i => i.Id == args.Text("itemId")) ?? throw new DispatchRejection("unknown_item", "itemId", "use_saved_item_id", "작업 항목 ID를 확인하세요.");
+        if (selected.State == "verified") return "이미 검증 완료된 항목입니다. 부작용을 다시 실행하지 마세요. " + selected.Verification +
+            (WorkQueue.AllVerified(p) ? "\nAll planned checks passed. Deliver the final answer now." : "");
         if (selected.Terminal) throw new HermesException("취소·대체된 항목은 실행할 수 없습니다.");
         if (selected.State == "pending" && action is "start_item" or "verify_item")
         {
@@ -226,7 +274,7 @@ public sealed partial class DeskController
         }
         if (action == "start_item")
         {
-            if (WorkQueue.Next(p)?.Id != selected.Id) throw new HermesException("현재 실행 가능한 우선 항목·의존관계를 확인하세요.");
+            if (WorkQueue.Next(p)?.Id != selected.Id) throw new DispatchRejection("queue_order", "itemId", "follow_next", "현재 실행 가능한 우선 항목·의존관계를 확인하세요.");
             if (selected.State != "running")
             {
                 StartQueueItem(task, p, selected);
@@ -234,14 +282,14 @@ public sealed partial class DeskController
             }
             return "항목 실행 중. 완료 조건: " + selected.Acceptance;
         }
-        if (action != "verify_item" || selected.State != "running") throw new HermesException("진행 중인 항목의 실제 검증만 완료 처리할 수 있습니다.");
-        var verification = ExecutionMemory.Clean(args.Text("verification"), 4000); if (verification.Length < 10) throw new HermesException("관측한 검증 근거를 입력하세요.");
+        if (action != "verify_item" || selected.State != "running") throw new DispatchRejection("not_running", "itemId", "follow_next", "진행 중인 항목의 실제 검증만 완료 처리할 수 있습니다.");
+        var verification = ExecutionMemory.Clean(args.Text("verification"), 4000); if (verification.Length < 10) throw new DispatchRejection("verification_required", "verification", "correct_input", "관측한 검증 근거를 10자 이상 입력하세요.");
         if (selected.Kind == "answer")
         {
             var delivered = selected.Started is { } started
                 ? task.Transcript.LastOrDefault(e => e.At >= started && e.Kind == "에이전트" && !string.IsNullOrWhiteSpace(e.Text))?.Text
                 : task.Transcript.Skip(selected.TranscriptStart).LastOrDefault(e => e.Kind == "에이전트" && e.Text.Length >= 10)?.Text;
-            if (delivered == null) throw new HermesException("실제 전달된 답변이 없습니다.");
+            if (delivered == null) throw new DispatchRejection("answer_required", "action", "deliver_answer", "실제 전달된 답변이 없습니다. For a final answer item send the requested answer directly, not verify_item.");
             selected.ArtifactDigest = ExecutionBudget.Digest([delivered]);
         }
         else if (p.RequirePlan && selected.Kind == "artifact")
@@ -250,10 +298,10 @@ public sealed partial class DeskController
         }
         else
         {
-            var id = args.Property("evidenceId")?.GetInt64() ?? 0;
+            var id = args.Property("evidenceId") is { ValueKind: JsonValueKind.Number } supplied && supplied.TryGetInt64(out var value) ? value : 0;
             var proof = Memory.Recent(MemoryScope(task), task.Id).SingleOrDefault(e => e.Id == id && e.Id > selected.EvidenceStart && e.Succeeded && e.Tool is not ("workflow.report" or "provider" or "memory"));
-            if (proof == null) throw new HermesException("항목 시작 후 성공한 실제 검증 evidenceId가 필요합니다.");
-            if (selected.Kind == "evidence" && !Memory.OutcomeContains(MemoryScope(task), task.Id, proof.Id, selected.ExpectedOutput)) throw new HermesException("실행 출력이 항목의 완료 조건과 일치하지 않습니다.");
+            if (proof == null) throw new DispatchRejection("invalid_evidence", "evidenceId", "cite_current_success", "항목 시작 후 성공한 실제 검증 evidenceId가 필요합니다.");
+            if (selected.Kind == "evidence" && !Memory.OutcomeContains(MemoryScope(task), task.Id, proof.Id, selected.ExpectedOutput)) throw new DispatchRejection("output_mismatch", "evidenceId", "compare_expected_output", "실행 출력이 항목의 완료 조건과 일치하지 않습니다. Expected literal: " + ExecutionMemory.Clean(selected.ExpectedOutput, 120) + ". Do not invent extra tasks or repeat an identical command; report any unresolvable mismatch.");
             if (selected.Kind == "artifact") selected.ArtifactDigest = WorkQueue.CheckArtifacts(Project(task).Root, selected);
             selected.EvidenceId = id;
         }
@@ -262,6 +310,11 @@ public sealed partial class DeskController
         var startNext = !p.NeedsPlan && next != null && args.Property("startNext") is { ValueKind: JsonValueKind.True };
         if (startNext) StartQueueItem(task, p, next!);
         SaveCheckpoint(p);
+        if (WorkQueue.AllVerified(p))
+        {
+            if (p.RequirePlan && !p.UserStopped && p.BlockKind.Length == 0) company?.SetFinalReplyOnly(task.Id, true);
+            return "완료: " + selected.Id + ". 모든 계획 항목이 검증되었습니다. Do not run more tools, status or verification. Deliver the final answer now.";
+        }
         return "완료: " + selected.Id + (startNext
             ? "\n다음 항목 실행 시작: " + JsonSerializer.Serialize(next)
             : ". 다음: " + (next?.Id ?? "최종 결과 전달"));

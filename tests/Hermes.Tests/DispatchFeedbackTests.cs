@@ -1,0 +1,105 @@
+using System.Diagnostics;
+using System.Reflection;
+using System.Text.Json;
+using Hermes.Core;
+
+internal static class DispatchFeedbackTests
+{
+    internal static async Task Run(string root)
+    {
+        Directory.CreateDirectory(root);
+        var rpc = new AppServerClient();
+        await rpc.ConnectAsync(Environment.ProcessPath!,root,Path.Combine(root,"empty-home"));
+        await using var desk = new DeskController(Path.Combine(root,"state"));
+        typeof(DeskController).GetProperty("Engine")!.SetValue(desk,rpc);
+        var task = desk.NewTask(desk.Register(root),"Synthetic tool dispatch");
+        task.ThreadId="dispatch"; task.TurnId="turn"; task.Status="실행 중"; task.ThreadLearningVersion=2;
+        var p = desk.BeginProcess(task,"Read, edit and test the owned example",true);
+        var execute = typeof(DeskController).GetMethod("RunLearnedCommand",BindingFlags.NonPublic|BindingFlags.Instance)!;
+        var n = 0; var rejected=0;
+        void Check(bool ok,string label) { if(!ok) throw new IOException(label); Console.WriteLine("PASS: "+label); }
+        async Task<string> Call(object arguments, string? code=null, string tool="hermes_task")
+        {
+            var input = JsonSerializer.SerializeToElement(arguments);
+            try
+            {
+                var text = tool=="hermes_task" ? desk.DecideProcess(task,input,task.TurnId!)
+                    : await (Task<string>)execute.Invoke(desk,[task,rpc,input,"event-"+(++n),task.TurnId])!;
+                Check(code==null,"successful "+tool+"; no rejection expected, got: "+(code??"none"));
+                return text;
+            }
+            catch (DispatchRejection ex) when(code!=null)
+            {
+                var text=ex.Reply(p);
+                Check(JsonSerializer.Deserialize<JsonElement>(text).Text("code")==code,code+" rejected before execution");
+                rejected++;
+                return text;
+            }
+        }
+        Task<string> Command(string operation, string? code=null, string? key=null, int timeoutMs=90000) =>
+            Call(new{command="SYNTHETIC_FIXTURE:"+operation,purpose="owned "+operation,operationId=key??operation,timeoutMs},code,"hermes_command");
+        static long Evidence(string result) => long.Parse(result.Split(';')[0].Split('=')[1]);
+        object Verify(string itemId,long evidenceId) => new{action="verify_item",itemId,evidenceId,verification="Checked the observed output",startNext=true};
+        const string failedTest = "python -B -m unittest -q test_arithmetic";
+        const string failureText = "AssertionError: -1 != 5\nFAILED (failures=1)";
+        const string mutation = "Set-Content -LiteralPath 'arithmetic.py' -Encoding utf8 -Value 'return a+b'";
+        var source = Path.Combine(root,"arithmetic.py");
+        File.WriteAllText(source,"return a-b");
+        var guard = TestRecheck.Failed(failedTest, failedTest, 1, failureText)!;
+        Check(guard != null && TestRecheck.Failed(failedTest, failedTest, 124, failureText)==null &&
+            TestRecheck.Failed(failedTest, failedTest, 1, "Permission denied\n"+failureText)==null &&
+            TestRecheck.Failed(failedTest+"; other",failedTest,1,failureText)==null,"timeout, permission and unrelated commands retain guard");
+        var before = guard!.BeforeWrite(root,root,mutation);
+        Check(before!=null && guard.BeforeWrite(root,root,mutation.Replace("arithmetic","other"))==null &&
+            guard.AfterWrite(root,root,before,true)==null,"unrelated and unchanged writes do not clear recheck guard");
+        File.WriteAllText(source,"return a+b");
+        var changed = guard.AfterWrite(root,root,before,true);
+        Check(changed?.CanRetest(root,root,failedTest)==true && !changed.CanRetest(root,root,"unrelated") &&
+            guard.AfterWrite(root,root,before,false)==null,"only a successful measured revision enables the same assertion test");
+        File.WriteAllText(source,"return a-b");
+        Check(!changed!.CanRetest(root,root,failedTest),"reverted content invalidates the fresh verification");
+        var clock = Stopwatch.StartNew();
+        await Command("read","plan_required");
+        await Call(new{action="plan",items=new[]{new{id="read",title="read",kind="evidence",acceptance="Output"}}},"invalid_plan");
+        await Call(new{action="plan",items=new[]{new{id="edit",title="edit",kind="artifact",acceptance="File",artifacts=new[]{new{path=Path.Combine(root,"Program.cs")}}}}},"artifact_path");
+        Check(p.Items.Count==0 && p.Operations.Count==0,"invalid plans do not mutate the queue");
+        var plan = new{action="plan",items=new object[]{
+            new{id="read",title="Read",kind="evidence",acceptance="Original source",expectedOutput="FIXTURE_RESULT"},
+            new{id="edit",title="Edit",kind="artifact",acceptance="Updated source",artifacts=new[]{new{path="Program.cs",contains="PASS_42"}},dependsOn=new[]{"read"}},
+            new{id="test",title="Test",kind="evidence",acceptance="Built app result",expectedOutput="FIXTURE_RESULT",dependsOn=new[]{"edit"}}
+        }};
+        var page = await Call(plan);
+        var shortPage = await Call(new{action="status"});
+        Check(shortPage.Contains("unchanged") && shortPage.Length<page.Length && await Call(new{action="status",offset=0})==page,"duplicate status compacted, explicit refresh preserved");
+        Check((await Call(new{action="start_item",itemId="test"})).StartsWith("작업 대기") && p.Items.Last().State=="pending","dependency waits are not execution failures");
+        await Command("read","timeout_range",timeoutMs:999);
+        await Call(Verify("read",0),"invalid_evidence");
+        var read = await Command("read");
+        Check(read.Contains("FIXTURE_RESULT") && (await Command("read")).Contains(read.Split('\n')[0]),"read and duplicate receipt");
+        await Command("edit","operation_conflict","read");
+        await Call(Verify("read",Evidence(read)));
+        var edit = await Command("edit");
+        File.WriteAllText(Path.Combine(root,"Program.cs"), "PASS_42");
+        await Call(Verify("edit",Evidence(edit)));
+        var failure = await Call(new{command="FIXTURE_NONZERO",purpose="owned failing check",operationId="fail"},null,"hermes_command");
+        Check(failure.Contains("exit=7") && task.Transcript.Any(t=>t.Kind=="명령 결과" && t.Stage=="에러원인"),"nonzero engine reply remains actionable");
+        await Call(Verify("test",Evidence(failure)),"invalid_evidence");
+        await Call(Verify("test",Evidence(read)),"invalid_evidence");
+        var test = await Command("test");
+        Check(test.Contains("FIXTURE_RESULT") && test.Contains("exit=0"),"loopback test evidence accepted");
+        var passed = clock.ElapsedMilliseconds;
+        var final = await Call(Verify("test",Evidence(test)));
+        Check(final.Contains("final answer") && WorkQueue.AllVerified(p),"proof closes queue without another check");
+        var proof = clock.ElapsedMilliseconds;
+        Check((await Call(Verify("test",Evidence(test)))).Contains("final answer"),"duplicate verify reuses terminal result");
+        await Command("test","already_verified");
+        await Call(plan,"already_verified");
+        var observed = (await rpc.RequestAsync("fixture/stats",new{})).GetProperty("commands").GetInt32();
+        Check(observed==4 && p.CommandDispatches==observed && p.ToolCalls==observed && p.CommandCacheHits==1 && rejected==10,"request, rejection, cache and actual command counters agree");
+        var finish = typeof(DeskController).GetMethod("FinishLoopTurn",BindingFlags.NonPublic|BindingFlags.Instance)!;
+        finish.Invoke(desk,[task,JsonSerializer.SerializeToElement(new{id="turn",status="completed"})]);
+        Check(task.Status=="완료" && !p.Active,"terminal turn ends without continuation");
+        Console.WriteLine(JsonSerializer.Serialize(new{elapsedMs=clock.ElapsedMilliseconds,passedMs=passed,proofMs=proof,postPassMs=clock.ElapsedMilliseconds-passed,
+            p.CommandDispatches,p.CommandCacheHits,p.StatusRequests,p.CompactStatusReplies,rejected,observed,nonzero=1}));
+    }
+}

@@ -15,6 +15,7 @@ internal static class OfficeAddinMonitor
     private static string MutexName => "Local\\HermesDevDesk.OfficeAddinMonitor." + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Root.ToUpperInvariant())))[..16];
     internal static void Start()
     {
+        if (FixtureRoot != null) throw new InvalidOperationException("Office scanning is disabled for isolated fixtures.");
         Directory.CreateDirectory(Root); File.Delete(DisabledPath);
         Process.Start(new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true, ArgumentList = { "--office-addin-monitor" } })?.Dispose();
     }

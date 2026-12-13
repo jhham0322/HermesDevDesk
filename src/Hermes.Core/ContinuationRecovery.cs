@@ -23,7 +23,9 @@ public sealed partial class DeskController
         if (completed && receipt != null) { receipt.State = item.Text("status") == "failed" || item.Property("success") is { ValueKind: JsonValueKind.False } ? "failed" : "completed"; receipt.Result = ExecutionMemory.Clean(type + " / " + tool + " 결과 수신. 목표 달성은 별도 검증."); }
         Save();
     }
-    private OperationReceipt? BeginOperation(WorkItem task, JsonElement args, string eventId)
+    private OperationReceipt? BeginOperation(WorkItem task, JsonElement args, string eventId) =>
+        BeginOperationWithRevision(task, args, eventId, null);
+    private OperationReceipt? BeginOperationWithRevision(WorkItem task, JsonElement args, string eventId, string? revision)
     {
         var process = ActiveProcess(task); if (process == null) return null;
         if (process.Operations.Any(o => o.NeedsReview)) throw new HermesException("결과가 미확인인 실행이 있습니다. 부작용을 다시 실행하지 말고 실제 상태를 확인하세요.");
@@ -39,8 +41,9 @@ public sealed partial class DeskController
         // persisted item and exact method, never from a new turn/event or a random ID.
         // Intentional repetition of an identical method requires a distinct explicit ID.
         var key = operation.Length > 0 ? operation : item != null ? "queued:" + ExecutionBudget.Digest([item.Id, digest]) : "event:" + eventId;
+        if (operation.Length == 0 && revision != null) key = "queued:" + ExecutionBudget.Digest([key, revision]);
         var previous = process.Operations.SingleOrDefault(o => o.Key == key);
-        if (previous != null) { if (previous.MethodDigest != digest) throw new HermesException("같은 operationId를 다른 실행에 사용할 수 없습니다."); return previous; }
+        if (previous != null) { if (previous.MethodDigest != digest) throw new DispatchRejection("operation_conflict", "operationId", "review_previous_operation", "같은 operationId를 다른 실행에 사용할 수 없습니다."); return previous; }
         var receipt = new OperationReceipt { Key = key, ItemId = process.Items.FirstOrDefault(i => i.State == "running")?.Id ?? "", MethodDigest = digest };
         process.Operations.Add(receipt); Save(); return receipt;
     }

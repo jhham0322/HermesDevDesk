@@ -30,6 +30,11 @@ public sealed class UsageEntry
     public int? HttpStatus { get; set; }
     public int? Requests { get; set; }
     public int? RequestedOutputTokens { get; set; }
+    public int? PayloadUtf8Bytes { get; set; }
+    public int? AdvertisedTools { get; set; }
+    // Exact only when provider reported an input count and this request set an output cap.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public long? InputPlusOutputReserve => Tokens.Input + RequestedOutputTokens;
     public TokenCounts Tokens { get; set; } = TokenCounts.Missing;
     public string Note { get; set; } = "";
     public string FailureKind { get; set; } = "";

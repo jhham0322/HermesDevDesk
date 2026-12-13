@@ -66,10 +66,12 @@ internal static class WorkHistoryCompactionTests
         });
         await using var bridge=new CompanyBridge(new(){Endpoint=local.BaseUri.AbsoluteUri+"v1/responses",Deployment="fixture",Protocol=ProviderProtocol.GatewayResponses,Authentication=ProviderAuth.None},new ProtectedKeyStore(Path.Combine(root,"keys")),true);
         using var client=new HttpClient();
-        async Task<string> SendAs(string name,bool work,bool textOnly,CompanyBridge? selected=null)
+        async Task<string> SendAs(string name,bool work,bool textOnly,CompanyBridge? selected=null,bool terminal=false, bool planning=false)
         {
             selected ??= bridge;
             selected.BeginTask(name,"fixture",textOnly,work);
+            if (terminal) selected.SetFinalReplyOnly(name,true);
+            if (planning) selected.SetPlanOnly(name,true);
             using var http=new HttpRequestMessage(HttpMethod.Post,selected.TaskBaseUri(name).AbsoluteUri.TrimEnd('/')+"/responses")
                 {Content=new StringContent(before,Encoding.UTF8,"application/json")};
             http.Headers.Authorization=new AuthenticationHeaderValue("Bearer",selected.Capability);
@@ -83,6 +85,13 @@ internal static class WorkHistoryCompactionTests
         check(!normalWire.Contains("identical earlier read-only tool result folded") && JsonNode.Parse(normalWire)!["tools"]==null,"ordinary chat stays tool-off and does not enable work compaction");
         await using var chatAdapter=new CompanyBridge(new(){Endpoint=local.BaseUri.AbsoluteUri+"v1",Deployment="fixture",Protocol=ProviderProtocol.GatewayChatCompletions,Authentication=ProviderAuth.None},new ProtectedKeyStore(Path.Combine(root,"chat-keys")),true);
         var translated=await SendAs("chat-adapter",true,false,chatAdapter);
+        var planner=JsonNode.Parse(await SendAs("planner",true,false,chatAdapter,planning:true))!;
+        check(planner["tools"]!.AsArray().Count==1 && planner["tools"]![0]!["function"]!["name"]!.GetValue<string>()=="hermes_task",
+            "unplanned structured chat exposes only the queue before execution");
+        var terminal=JsonNode.Parse(await SendAs("terminal",true,false,chatAdapter,true))!;
+        var restored=JsonNode.Parse(await SendAs("terminal",true,false,chatAdapter))!;
+        check(terminal["tools"]==null && terminal["messages"]!.ToJsonString()==JsonNode.Parse(translated)!["messages"]!.ToJsonString() &&
+            restored["tools"]!.AsArray().Count==2,"terminal reply omits tool schemas, preserves history, new request restores tools");
         var messages=JsonNode.Parse(translated)!["messages"]!.AsArray();
         check(messages.Any(m=>m!["role"]!.GetValue<string>()=="tool" && m["tool_call_id"]!.GetValue<string>()=="status-0" &&
                 m["content"]!.GetValue<string>().Contains("status-19")) &&
