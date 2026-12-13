@@ -63,7 +63,9 @@ public partial class App : Application
             { window.Show(); window.Dispatcher.BeginInvoke(async () => { try { await window.RunOwnedLocalSend(data); await window.ShutdownController(); Shutdown(0); } catch (Exception ex) { File.WriteAllText(Path.Combine(data, "wpf-error.txt"), ex.ToString()); await window.ShutdownController(); Shutdown(1); } }); }
             else
 #endif
-            if (e.Args.Contains("--ui-response-benchmark"))
+            if (e.Args.Contains("--compact-header-smoke") && OfficeAddinMonitor.FixtureRoot != null)
+            { window.Show(); window.Dispatcher.BeginInvoke(async () => { try { await window.CheckCompactHeader(data); await window.ShutdownController(); Shutdown(0); } catch (Exception ex) { File.WriteAllText(Path.Combine(data, "compact-header-error.txt"), ex.ToString()); await window.ShutdownController(); Shutdown(1); } }); }
+            else if (e.Args.Contains("--ui-response-benchmark"))
             { window.Show(); window.Dispatcher.BeginInvoke(async () => { try { await window.RunUiResponseBenchmark(data); await window.ShutdownController(); Shutdown(0); } catch(Exception ex) { File.WriteAllText(Path.Combine(data,"ui-response-error.txt"),ex.ToString()); await window.ShutdownController(); Shutdown(1); } }); }
             else if (e.Args.Contains("--chatgpt-plan-ui-smoke"))
             { window.Show(); window.Dispatcher.BeginInvoke(async () => { try { await window.RunChatGptPlanUiChecks(data); await window.ShutdownController(); Shutdown(0); } catch (Exception ex) { File.WriteAllText(Path.Combine(data, "chatgpt-plan-ui-error.txt"), ex.ToString()); await window.ShutdownController(); Shutdown(1); } }); }

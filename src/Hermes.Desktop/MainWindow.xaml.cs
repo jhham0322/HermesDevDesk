@@ -102,7 +102,7 @@ public partial class MainWindow : Window
             lastChatByProject[(selected.ProjectId, selected.Archived)] = selected.Id;
         UpdateConversationTitle();
         RootLabel.Text = CurrentProject?.Name ?? "";
-        RootLabel.ToolTip = CurrentProject?.Root;
+        RootLabel.ToolTip = CurrentProject is { } labelProject ? labelProject.Name + Environment.NewLine + labelProject.Root : null;
         RootLabel.Visibility = CurrentProject == null ? Visibility.Collapsed : Visibility.Visible;
 
         TaskDetails.Text = CurrentTask == null ? "선택한 작업 없음" : Review.Detail(desk.State, CurrentTask);

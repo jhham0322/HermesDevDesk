@@ -329,13 +329,42 @@ public partial class MainWindow
             var task = desk.State.Tasks.FirstOrDefault(t => t.Id == id); if (task == null || task.Archived) { openChats.Remove(id); continue; }
             var tab = new StackPanel { Orientation = Orientation.Horizontal };
             var projectName = desk.State.Projects.FirstOrDefault(project => project.Id == task.ProjectId)?.Name ?? "";
-            var select = new Button { Padding = new Thickness(8, 4, 8, 4), Content = (DeskController.IsRunning(task) ? "● " : "") + ShortTitle(task.Title), ToolTip = projectName + " / " + task.Title + " · " + task.Status, Background = task == CurrentTask ? Brush("Selected") : Brushes.Transparent };
+            var text = new TextBlock { Text = (DeskController.IsRunning(task) ? "● " : "") + ShortTitle(task.Title),
+                MaxWidth = 134, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
+            var select = new Button { Padding = new Thickness(6, 2, 6, 2), Margin = new Thickness(1, 0, 0, 0), Height = 28, Content = text, ToolTip = projectName + " / " + task.Title + " · " + task.Status, Background = task == CurrentTask ? Brush("Selected") : Brushes.Transparent };
             select.Click += (_, _) => SelectTask(task); tab.Children.Add(select);
-            var close = new Button { Padding = new Thickness(5, 4, 5, 4), Content = "×", ToolTip = "탭 닫기 · 작업은 계속 실행됩니다" };
+            var close = new Button { Padding = new Thickness(3, 1, 3, 1), Margin = new Thickness(0), Width = 24, Height = 28,
+                HorizontalContentAlignment = HorizontalAlignment.Center, Content = "×", ToolTip = "탭 닫기 · 작업은 계속 실행됩니다" };
+            System.Windows.Automation.AutomationProperties.SetName(select, projectName + " / " + ShortTitle(task.Title));
+            System.Windows.Automation.AutomationProperties.SetName(close, "채팅 탭 닫기");
+            if (task == CurrentTask) tab.Loaded += (_, _) => tab.BringIntoView();
             close.Click += (_, _) => { closedChats.Add(id); openChats.Remove(id); if (CurrentTask == task && openChats.LastOrDefault() is { } next) SelectTask(desk.State.Tasks.First(t => t.Id == next)); else if (CurrentTask == task) NewTask_Click(this, new RoutedEventArgs()); RenderChatTabs(); };
             tab.Children.Add(close); ChatTabs.Children.Add(tab);
         }
-        var add = new Button { Padding = new Thickness(8, 4, 8, 4), Content = "+", ToolTip = "새 채팅" }; add.Click += NewTask_Click; ChatTabs.Children.Add(add);
+    }
+    private void TaskHeader_SizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (!args.WidthChanged) return;
+        var width = args.NewSize.Width;
+        RootLabel.MaxWidth = Math.Clamp(width * .19, 54, 170);
+        var show = width >= 620 ? Visibility.Visible : Visibility.Collapsed;
+        SearchHistoryCaption.Visibility = ChatProcessesCaption.Visibility = ChatCommitCaption.Visibility = show;
+    }
+    private void TabLane_SizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (!args.WidthChanged) return;
+        // Compare against the whole lane, independent of the arrow buttons.
+        var show = ChatTabs.ActualWidth > TabLane.ActualWidth + .5 ? Visibility.Visible : Visibility.Collapsed;
+        TabPrevious.Visibility = TabNext.Visibility = show;
+    }
+    private void TabScroll_Click(object sender, RoutedEventArgs e) =>
+        TabScroller.ScrollToHorizontalOffset(TabScroller.HorizontalOffset +
+            (ReferenceEquals(sender, TabPrevious) ? -1 : 1) * Math.Max(80, TabScroller.ViewportWidth * .7));
+    private void TabScroll_Wheel(object sender, MouseWheelEventArgs e)
+    {
+        if (TabScroller.ScrollableWidth <= 0 || e.Delta == 0) return;
+        TabScroller.ScrollToHorizontalOffset(TabScroller.HorizontalOffset - e.Delta);
+        e.Handled = true;
     }
     private FrameworkElement TaskButton(WorkItem task)
     {

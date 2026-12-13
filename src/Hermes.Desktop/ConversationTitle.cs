@@ -24,8 +24,16 @@ public partial class MainWindow
         var shortTitle = ShortTitle(full);
         TaskTitle.Text = titleExpanded ? full : shortTitle;
         TaskTitle.MaxHeight = titleExpanded ? double.PositiveInfinity : 78;
-        TitleExpand.Content = titleExpanded ? "제목 접기" : "제목 펼치기";
-        TitleExpand.IsEnabled = CurrentTask != null && shortTitle != full;
+        // Even a short title can be ellipsized when the inspector is wide.
+        TitleExpand.IsEnabled = CurrentTask != null;
+        var label = titleExpanded ? "제목 접기" : "제목 펼치기";
+        TitleExpand.ToolTip = label;
+        System.Windows.Automation.AutomationProperties.SetName(TitleExpand, label);
+        TitleCaret.RenderTransform = titleExpanded ? new System.Windows.Media.RotateTransform(180) : null;
+        System.Windows.Controls.Grid.SetRow(TitleScroll, titleExpanded ? 1 : 0);
+        System.Windows.Controls.Grid.SetColumn(TitleScroll, titleExpanded ? 0 : 1);
+        System.Windows.Controls.Grid.SetColumnSpan(TitleScroll, titleExpanded ? 3 : 1);
+        TaskTitle.ToolTip = titleExpanded ? null : shortTitle;
         TitleExpand.Visibility = TitleExpand.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
         TitleCopy.IsEnabled = CurrentTask != null;
         TaskTitle.TextTrimming = titleExpanded ? TextTrimming.None : TextTrimming.CharacterEllipsis;
