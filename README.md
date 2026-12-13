@@ -1,6 +1,8 @@
 # Hermes DevDesk 0.8.86
 
-## [⬇ 최신 Windows 설치본 다운로드 · v0.8.90 (64비트)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.90/HermesDevDesk-0.8.90-win-x64-Setup.exe)
+## [⬇ 최신 Windows 설치본 다운로드 · v0.8.91 (64비트)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.91/HermesDevDesk-0.8.91-win-x64-Setup.exe)
+
+**0.8.91:** 일반 채팅에서 작업 도구는 기본으로 꺼져 있습니다. 사용하려면 해당 채팅에서 작업 모드를 켜세요. 설정의 OpenAI 이미지 API는 별도 API 키와 요청 전 확인이 필요합니다.
 
 **0.8.90:** 채팅별 모델·추론 수준 저장, 숨길 수 있는 작업 세부정보, 앱 안 이미지 미리보기와 확대를 추가했습니다.
 
