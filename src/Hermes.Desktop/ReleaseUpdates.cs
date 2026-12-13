@@ -66,6 +66,7 @@ public partial class MainWindow
             timeout.CancelAfter(TimeSpan.FromMinutes(10));
             releaseOffer = await releaseUpdater.CheckAsync(InstalledRelease,timeout.Token);
             if (closing) return;
+            RefreshUpdateRail();
             UpdateMenu.Header = releaseOffer == null ? "업데이트 확인" : $"업데이트 · {releaseOffer.Version}";
             updateStatus = releaseOffer == null ? "사용 가능한 새 안정 버전이 없습니다."
                 : releaseUpdater.HasPublisherPin && releaseOffer.SignedAssetsPublished
@@ -82,6 +83,38 @@ public partial class MainWindow
         catch (OperationCanceledException) when (releaseUpdateCancellation.IsCancellationRequested) { }
         catch (Exception ex) { updateStatus = ConnectionErrors.Describe(ex); }
         finally { updateBusy = false; }
+    }
+
+    private void RefreshUpdateRail()
+    {
+        var available = releaseOffer is { } offer && offer.Version > InstalledRelease;
+        UpdateRailButton.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+        var description = available ? $"업데이트 {releaseOffer!.Version}" : "업데이트";
+        UpdateRailButton.ToolTip = description;
+        System.Windows.Automation.AutomationProperties.SetName(UpdateRailButton, description);
+    }
+
+    internal void RunUpdateRailCheck(string data)
+    {
+        void Check(bool expected)
+        {
+            RefreshUpdateRail();
+            if (UpdateRailButton.IsVisible != expected) throw new InvalidOperationException("Update rail visibility mismatch.");
+        }
+        Check(false);
+        releaseOffer = new(InstalledRelease, "fixture", true);
+        Check(false);
+        var newer = new Version(InstalledRelease.Major, InstalledRelease.Minor, InstalledRelease.Build + 1);
+        releaseOffer = new(newer, "fixture", true);
+        Check(true);
+        UpdateLayout();
+        if (UpdateRailButton.TranslatePoint(new Point(), this).Y >= SettingsRailButton.TranslatePoint(new Point(), this).Y)
+            throw new InvalidOperationException("Update button must appear above Settings.");
+        if (!System.Windows.Automation.AutomationProperties.GetName(UpdateRailButton).EndsWith(newer.ToString(), StringComparison.Ordinal))
+            throw new InvalidOperationException("New version is missing from the accessible button label.");
+        releaseOffer = null;
+        Check(false);
+        File.WriteAllText(Path.Combine(data, "update-rail-pass.txt"), "Hidden without offer; hidden at current version; visible above Settings with version when newer; hidden when cleared.");
     }
 
     private async void ReleaseUpdates_Click(object sender, RoutedEventArgs e)
