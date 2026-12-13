@@ -12,7 +12,7 @@ internal sealed class DispatchRejection(string code, string field, string nextAc
         return JsonSerializer.Serialize(new
         {
             kind = "input_rejected", code, field, nextAction,
-            itemId = next?.Id, itemState = next?.State,
+            itemId = next?.Id, itemState = next?.State, itemKind = next?.Kind,
             message = ExecutionMemory.Clean(Message, 600)
         });
     }

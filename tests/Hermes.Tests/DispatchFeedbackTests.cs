@@ -119,6 +119,26 @@ internal static class DispatchFeedbackTests
         finish.Invoke(desk,[task,JsonSerializer.SerializeToElement(new{id="lookup",status="completed"})]);
         Check(task.Status=="완료" && !lookup.Active && WorkQueue.AllVerified(lookup) && lookup.CommandDispatches==1,
             "final text required and sufficient for answer after a single read");
+        task.TurnId="handover"; task.Status="실행 중";
+        var handover = desk.BeginProcess(task,"Report one result then check the next",true);
+        await Call(new{action="plan",items=new object[]{
+            new{id="details",title="Report input",kind="answer",acceptance="Deliver actual result"},
+            new{id="next",title="Check output",kind="evidence",expectedOutput="FIXTURE_RESULT",acceptance="Observed output",dependsOn=new[]{"details"}}
+        }});
+        var details = await Command("read");
+        Check(details.Contains("itemId=details") && details.Contains("startNext=true") && !details.Contains("deliver the final answer"),
+            "intermediate answer carries handoff instructions, not a terminal hint");
+        var needsDelivery = await Call(Verify("details",Evidence(details)),"answer_required");
+        Check(needsDelivery.Contains("deliver_progress_then_verify") && handover.Items.Last().State=="pending",
+            "intermediate answer still requires a delivered message");
+        task.Transcript.Add(new TranscriptEntry("에이전트","Observed input: FIXTURE_RESULT",DateTime.UtcNow) { Stage="중간보고",TurnId="handover" });
+        await Call(Verify("details",Evidence(details)));
+        Check(handover.Items.First().State=="verified" && handover.Items.Last().State=="running","only after delivery, advance to subsequent check");
+        var nextCheck = await Command("next");
+        await Call(Verify("next",Evidence(nextCheck)));
+        finish.Invoke(desk,[task,JsonSerializer.SerializeToElement(new{id="handover",status="completed"})]);
+        Check(task.Status=="완료" && !handover.Active && WorkQueue.AllVerified(handover) && handover.CommandDispatches==2,
+            "multi-deliverable flow closes without any extra dispatch");
         task.TurnId="boundary"; task.Status="실행 중";
         var invalid = desk.BeginProcess(task,"Confirm invalid input is blocked",true);
         await Call(new{action="plan",items=new[]{new{id="guard",kind="answer",title="Check path",acceptance="Report blocker"}}});
@@ -131,7 +151,7 @@ internal static class DispatchFeedbackTests
         Check(invalid.CommandDispatches==0 && invalid.Operations.Count==0 && !invalid.Active && invalid.BlockKind=="project_boundary" &&
             invalid.Items.Single().State!="verified" && !WorkQueue.AllVerified(invalid) && invalid.Decision==null &&
             task.Status=="프로젝트 경로 확인 필요", "project boundary cannot be dropped, retried, or converted to successful evidence");
-        Console.WriteLine(JsonSerializer.Serialize(new{elapsedMs=clock.ElapsedMilliseconds,passedMs=passed,proofMs=proof,postPassMs=postPass,lookupDispatches=lookup.CommandDispatches,
+        Console.WriteLine(JsonSerializer.Serialize(new{elapsedMs=clock.ElapsedMilliseconds,passedMs=passed,proofMs=proof,postPassMs=postPass,lookupDispatches=lookup.CommandDispatches,handoverDispatches=handover.CommandDispatches,
             p.CommandDispatches,p.CommandCacheHits,p.StatusRequests,p.CompactStatusReplies,rejected,observed,nonzero=1}));
     }
 }

@@ -157,6 +157,8 @@ public sealed partial class DeskController
             if (process?.RequirePlan == true && process.Items.FirstOrDefault(i => i.State == "running") is { } current)
             {
                 if (!succeeded) summary += "\nThis failed command is NOT valid proof. Address its cause within this item. Do not verify or repeat an unchanged failure.";
+                else if (current.Kind == "answer" && WorkQueue.HasMoreDeliverables(process,current))
+                    summary += "\n" + WorkQueue.IntermediateAnswerHint(current);
                 else if (current.Kind == "answer") summary += "\nIf this resolves the question, deliver the final answer directly. No verify_item, plan or status is needed.";
                 else summary += "\nIf the planned condition is met, use hermes_task verify_item with itemId=" + current.Id +
                     (current.Kind == "evidence" ? ", evidenceId=" + evidence.Id : "") + ", verification (10+ chars), startNext=true. Do not repeat a passed check.";

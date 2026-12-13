@@ -66,6 +66,10 @@ public static class WorkQueue
     internal static bool AllVerified(TaskProcess process) => !process.NeedsPlan && process.Items.Count > 0 &&
         process.Requirements.All(r => r.Planned && !r.HasPendingAttachments) && process.Items.All(i => i.Terminal) &&
         process.Items.Any(i => i.State == "verified") && !process.Operations.Any(o => o.NeedsReview);
+    internal static bool HasMoreDeliverables(TaskProcess process, QueuedWork current) =>
+        process.Items.Any(item => item.Id != current.Id && !item.Terminal);
+    internal static string IntermediateAnswerHint(QueuedWork item) =>
+        $"More deliverables remain. Send the observed result in an assistant progress message, then call hermes_task verify_item with itemId={item.Id}, verification (10+ chars), startNext=true. Wait for the next item before executing it.";
     public static QueuedWork? Next(TaskProcess process) => process.Items.Where(i => i.State is "pending" or "running")
         .Where(i => i.DependsOn.All(d => process.Items.Single(x => x.Id == d).State == "verified"))
         .OrderBy(i => i.State == "running" ? 0 : 1).ThenBy(i => i.Priority).ThenBy(i => process.Items.IndexOf(i)).FirstOrDefault();
@@ -271,7 +275,16 @@ public sealed partial class DeskController
             company?.SetPlanOnly(task.Id, p.NeedsPlan);
             return QueueReply(p, task.TurnId, 0, compact: false);
         }
-        var selected = p.Items.SingleOrDefault(i => i.Id == args.Text("itemId")) ?? throw new DispatchRejection("unknown_item", "itemId", "use_saved_item_id", "작업 항목 ID를 확인하세요.");
+        var selected = p.Items.SingleOrDefault(i => i.Id == args.Text("itemId"));
+        if (selected == null)
+        {
+            var nextItem = WorkQueue.Next(p);
+            var hint = nextItem == null ? "작업 항목 ID를 확인하세요." :
+                nextItem is { State: "running", Kind: "answer" } && WorkQueue.HasMoreDeliverables(p,nextItem)
+                    ? WorkQueue.IntermediateAnswerHint(nextItem)
+                    : $"Use itemId={nextItem.Id} ({nextItem.State}). No status lookup needed.";
+            throw new DispatchRejection("unknown_item", "itemId", "use_saved_item_id", hint);
+        }
         if (selected.State == "verified") return "이미 검증 완료된 항목입니다. 부작용을 다시 실행하지 마세요. " + selected.Verification +
             (WorkQueue.AllVerified(p) ? "\nAll planned checks passed. Deliver the final answer now." : "");
         if (selected.Terminal) throw new HermesException("취소·대체된 항목은 실행할 수 없습니다.");
@@ -298,6 +311,8 @@ public sealed partial class DeskController
             var delivered = selected.Started is { } started
                 ? task.Transcript.LastOrDefault(e => e.At >= started && e.Kind == "에이전트" && !string.IsNullOrWhiteSpace(e.Text))?.Text
                 : task.Transcript.Skip(selected.TranscriptStart).LastOrDefault(e => e.Kind == "에이전트" && e.Text.Length >= 10)?.Text;
+            if (delivered == null && WorkQueue.HasMoreDeliverables(p,selected))
+                throw new DispatchRejection("answer_required", "action", "deliver_progress_then_verify", WorkQueue.IntermediateAnswerHint(selected));
             if (delivered == null) throw new DispatchRejection("answer_required", "action", "deliver_answer", "실제 전달된 답변이 없습니다. For a final answer item send the requested answer directly, not verify_item.");
             selected.ArtifactDigest = ExecutionBudget.Digest([delivered]);
         }
@@ -326,7 +341,7 @@ public sealed partial class DeskController
         }
         return "완료: " + selected.Id + (startNext
             ? "\n다음 항목 실행 시작: " + JsonSerializer.Serialize(next)
-            : ". 다음: " + (next?.Id ?? "최종 결과 전달"));
+            : next == null ? ". 다음: 최종 결과 전달" : $". 다음: {next.Id}. Call start_item with itemId={next.Id} before continuing.");
     }
 
     private void StartQueueItem(WorkItem task, TaskProcess process, QueuedWork item)
