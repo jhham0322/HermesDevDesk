@@ -353,13 +353,18 @@ public partial class MainWindow : Window
                 await firstSendFixtureBackupDelay(selected);
             var backupStatus = await SyncLocalBackup(selected);
             if (closing || CurrentProject != selected) return null;
-            ArchivedOnly.IsChecked = false; Search.Clear(); selected.BrowserEnabled = true;
-            var task = desk.NewTask(selected, "작업 " + DateTime.Now.ToString("MM-dd HH:mm"));
-            Tasks.SelectedItem = task; RenderTask(); Prompt.Focus();
+            selected.BrowserEnabled = true;
+            var task = ShowNewProjectDraft(selected);
             if (backupStatus.Length > 0) Footer.Text = selected.Name + backupStatus;
             return task;
         }
         finally { creatingProjectTask = false; StartButton.IsEnabled = CanSubmit(); }
+    }
+    private WorkItem ShowNewProjectDraft(ProjectEntry project)
+    {
+        ArchivedOnly.IsChecked = false; Search.Clear();
+        var task = desk.NewTask(project, "작업 " + DateTime.Now.ToString("MM-dd HH:mm"));
+        SelectTask(task); return task;
     }
     private void Search_Changed(object sender, TextChangedEventArgs e) { if (desk != null && !refreshing) Refresh(); }
     private void SearchScope_Changed(object sender, RoutedEventArgs e) { if (desk != null && !refreshing) Refresh(); }
@@ -463,6 +468,14 @@ public partial class MainWindow : Window
         {
             task = await CreateProjectTaskAsync();
             if (task == null || task.ProjectId != project.Id) return;
+        }
+        else if (task.ThreadId == null && !task.Transcript.Any(entry => entry.Kind == "사용자"))
+        {
+            // Attaching files creates only a local draft. Complete setup at first actual Send.
+            await RegisterLocalProject(project.Root);
+            var backupStatus = await SyncLocalBackup(project);
+            if (closing || CurrentProject != project || CurrentTask != task) return;
+            if (backupStatus.Length > 0) Footer.Text = project.Name + backupStatus;
         }
         if ((!desk.SubscriptionReady && (desk.CanConnectCompany || desk.State.Provider.UseHermesChatGpt)) || (!steering && desk.ChatGptPlanNeedsConnection))
         {

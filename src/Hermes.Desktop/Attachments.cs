@@ -94,7 +94,9 @@ public partial class MainWindow
         if (CurrentProject == null) throw new Hermes.Core.HermesException("첨부할 프로젝트를 먼저 선택하세요.");
         if (CurrentTask == null)
         {
-            var draft = Prompt.Text; NewTask_Click(this, new()); Prompt.Text = draft;
+            var draft = Prompt.Text;
+            ShowNewProjectDraft(CurrentProject);
+            Prompt.Text = draft;
         }
         if (CurrentTask?.Archived == true) throw new Hermes.Core.HermesException("대화를 복원한 뒤 첨부하세요.");
     }

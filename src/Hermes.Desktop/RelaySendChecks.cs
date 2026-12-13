@@ -43,7 +43,9 @@ public partial class MainWindow
             await LoopbackHttp.Reply(stream, 200, "application/json", response.ToJsonString(), ct);
         });
         var root = Path.Combine(data, "owned-project"); Directory.CreateDirectory(root);
-        var project = desk.Register(root); Projects.SelectedItem = project;
+        var project = await desk.RegisterWithGitAsync(root); Projects.SelectedItem = project;
+        var ownedEngine = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "HermesDevDesk", "App", "engine", "vendor", "x86_64-pc-windows-msvc", "bin", "codex.exe");
+        desk.State.CodexPath = File.Exists(ownedEngine) ? ownedEngine : AppServerClient.FindInstalledCodex() ?? throw new IOException("Official engine unavailable for the owned fixture.");
         desk.Configure(new() { Endpoint = server.BaseUri.AbsoluteUri.TrimEnd('/') + "/v1/responses", Deployment = "gpt-6-luna", Protocol = ProviderProtocol.GatewayAuto }, "SYNTHETIC_RELAY_SEND_ONLY");
         desk.RememberModel("gpt-6-luna"); Refresh();
         if (CurrentTask != null || desk.HasPendingModel || !StartButton.IsEnabled) throw new IOException("New conversation send remains disabled");
@@ -72,7 +74,7 @@ public partial class MainWindow
         while (DateTime.UtcNow < until && !desk.State.Tasks.Any(t => t.Status == "완료" && t.Transcript.Any(x => x.Text.Contains("OWNED_RELAY_SEND_OK"))))
             await Task.Delay(100);
         await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
-        if (!workToolsOffered || !imageSent || !fileSent || !drmSkillSent || pendingImages.Count != 0 || pendingFiles.Count != 0 || generations != 1 || probes != 0 || models != 0 || unexpectedRoutes != 0 || !desk.State.Tasks.Any(t => t.Status == "완료") || !desk.Processes.Any(p => p.Items is [{ Id: "quick-answer", State: "verified" }])) throw new IOException("Relay send did not complete: " + desk.AccountStatus);
+        if (!workToolsOffered || !imageSent || !fileSent || !drmSkillSent || pendingImages.Count != 0 || pendingFiles.Count != 0 || generations != 1 || probes != 0 || models != 0 || unexpectedRoutes != 0 || !desk.State.Tasks.Any(t => t.Status == "완료") || !desk.Processes.Any(p => p.Items is [{ Id: "quick-answer", State: "verified" }])) throw new IOException("Relay send did not complete: " + desk.AccountStatus + " / " + Footer.Text + " / " + FooterErrorText.Text + $" route={generations}/{probes}/{models}/{unexpectedRoutes} flags={workToolsOffered}/{imageSent}/{fileSent}/{drmSkillSent} creating/sending={creatingProjectTask}/{sendingFromComposer}");
         await ConnectSelectedEngineAsync();
         if (generations != 1 || probes != 0 || models != 0 || unexpectedRoutes != 0 || !desk.SubscriptionReady)
             throw new IOException("Engine connect triggered a provider request");
