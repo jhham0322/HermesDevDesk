@@ -235,12 +235,17 @@ public sealed partial class DeskController : IAsyncDisposable
         return null;
     }
 
-    public async Task<ProjectEntry> RegisterWithGitAsync(string path)
+    public async Task<ProjectEntry> RegisterWithGitAsync(string path, Func<LocalGitProbe, bool>? confirmExisting = null)
     {
         var root = Safety.ProjectRoot(path);
-        ExistingProject(root);
-        await GitWorkbench.SaveInitialProject(root);
-        return Register(root);
+        var existing = ExistingProject(root); // Check overlaps before creating any Git metadata.
+        var probe = await LocalProjectGit.Inspect(root);
+        var didOffer = probe.State == LocalGitState.ExistingFolder && confirmExisting != null && existing?.LocalGitOfferHandled != true;
+        if (probe.State == LocalGitState.EmptyFolder || (didOffer && confirmExisting!(probe)))
+            await LocalProjectGit.InitializeIfMissing(root, didOffer);
+        var entry = Register(root);
+        if (didOffer) { entry.LocalGitOfferHandled = true; Save(); }
+        return entry;
     }
 
     public ProjectEntry Register(string path)

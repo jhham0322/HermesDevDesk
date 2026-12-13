@@ -89,13 +89,14 @@ public partial class MainWindow
         File.WriteAllText(Path.Combine(root, ".gitignore"), "ignored.txt\n");
         File.WriteAllText(Path.Combine(root, "ignored.txt"), "ignored");
         File.WriteAllText(Path.Combine(root, ".env"), "fixture only");
-        var project = await desk.RegisterWithGitAsync(root);
-        var paths = (await GitRunner.Run(root, "ls-tree", "-r", "--name-only", "-z", "HEAD")).Output
-            .Split('\0', StringSplitOptions.RemoveEmptyEntries);
-        check(paths.ToHashSet().SetEquals([".gitignore", "소스.txt"]), "registration creates a local initial commit and respects exclusions");
+        var project = await desk.RegisterWithGitAsync(root, _ => true);
+        check((await GitRunner.Run(root, "rev-parse", "--verify", "HEAD")).Exit != 0 &&
+            (await GitRunner.Run(root, "ls-files", "-z")).Output.Length == 0, "registration never commits or stages existing project files");
+        await GitWorkbench.SetAuthor(root, "Hermes Fixture", "fixture@example.invalid");
+        await GitWorkbench.CommitSelected(root, "explicit selected initial checkpoint", [".gitignore"]);
         var before = (await GitRunner.Run(root, "rev-parse", "HEAD")).Output;
-        File.WriteAllText(Path.Combine(root, "소스.txt"), "uncommitted change");
-        check(await desk.RegisterWithGitAsync(root) == project &&
+        File.WriteAllText(Path.Combine(root, "later.txt"), "uncommitted change");
+        check(await desk.RegisterWithGitAsync(root, _ => throw new InvalidOperationException("unexpected prompt")) == project &&
             (await GitRunner.Run(root, "rev-parse", "HEAD")).Output == before, "registration preserves a project's existing Git history");
 
         var first = desk.NewTask(project, "selection-fixture first");

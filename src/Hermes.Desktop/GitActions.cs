@@ -24,6 +24,6 @@ public partial class MainWindow
     {
         var project = CurrentProject ?? throw new Hermes.Core.HermesException("프로젝트를 선택하세요.");
         var window = new GitCommitWindow(project.Root) { Owner = this }; window.ShowDialog();
-        if (window.Committed) { Footer.Text = "프로젝트 로컬 Git 커밋 완료"; OpenPanel(1); await RefreshGitChanges(); }
+        if (window.Committed) { Footer.Text = "프로젝트 로컬 Git 커밋 완료" + await SyncLocalBackup(project); OpenPanel(1); await RefreshGitChanges(); }
     });
 }

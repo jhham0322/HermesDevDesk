@@ -6,6 +6,7 @@ public sealed class ProjectEntry
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "";
     public string Root { get; set; } = "";
+    public bool LocalGitOfferHandled { get; set; }
     public string? ParentProjectId { get; set; }
     public string? WorktreeBranch { get; set; }
     public string? BaseCommit { get; set; }
@@ -69,6 +70,7 @@ public sealed record TranscriptEntry(string Kind, string Text, DateTime At, stri
 }
 public sealed class AppState
 {
+    public string? LocalGitBackupRoot { get; set; }
     public BrowserPreferences Browser { get; set; } = new();
     public string? ActiveModelConnectionId { get; set; }
     public string? LastChatGptPlanAccountId { get; set; }

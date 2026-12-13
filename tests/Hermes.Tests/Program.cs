@@ -9,6 +9,13 @@ if (args.Contains("--local-model-startup"))
 { await LocalModelStartupTests.Run(args[Array.IndexOf(args, "--root") + 1], args[Array.IndexOf(args, "--codex") + 1]); return; }
 if (args.Contains("--local-ai-catalog-only")) { await LocalAiTests.Run((ok, label) => { if (!ok) throw new InvalidOperationException(label); Console.WriteLine("PASS: " + label); }); return; }
 
+if (args.Length == 2 && args[0] == "--local-project-git")
+{
+    var checks = 0;
+    await LocalProjectGitTests.Run(args[1], (pass, message) => { if (!pass) throw new Exception(message); checks++; Console.WriteLine("PASS " + message); });
+    Console.WriteLine("Verified " + checks + " focused local Git cases.");
+    return;
+}
 if (args.Length == 2 && args[0] == "--git-branch-files")
 {
     await GitBranchFileTests.Run(Path.GetFullPath(args[1]), (condition, message) =>
@@ -326,6 +333,7 @@ await AnthropicTests.Run(baseDir, Assert);
 await SimpleGatewayTests.Run(baseDir, Assert);
 await DesktopFeatureTests.Run(baseDir, Assert);
 await ChatGitTests.Run(Path.Combine(baseDir, "chat-git"), Assert);
+await LocalProjectGitTests.Run(Path.Combine(baseDir, "local-project-git"), Assert);
 await GitBranchFileTests.Run(Path.Combine(baseDir, "git-branch-files"), Assert);
 ComputerFeatureTests.Run(Assert);
 OfficeAddinTests.Run(Assert);

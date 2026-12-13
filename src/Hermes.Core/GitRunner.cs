@@ -6,19 +6,29 @@ public sealed record GitResult(int Exit, string Output, string Error);
 public static class GitRunner
 {
     public static string Executable { get; set; } = "git";
-    private static ProcessStartInfo Info(string root, IEnumerable<string> args)
+    private static ProcessStartInfo Info(string root, IEnumerable<string> args, bool localOnly = false)
     {
         var psi = new ProcessStartInfo(Executable) { WorkingDirectory = Safety.ProjectRoot(root), RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true, StandardErrorEncoding = Encoding.UTF8 };
-        foreach (var a in new[] { "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=NUL", "-c", "gc.auto=0", "-c", "maintenance.auto=false" }.Concat(args)) psi.ArgumentList.Add(a);
+        foreach (var a in new[] { "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=NUL", "-c", "gc.auto=0", "-c", "maintenance.auto=false" }.Concat(localOnly && OperatingSystem.IsWindows() ? ["-c", "core.longpaths=true"] : Array.Empty<string>()).Concat(args)) psi.ArgumentList.Add(a);
         psi.Environment["GIT_OPTIONAL_LOCKS"] = "0";
         foreach (var key in psi.Environment.Keys.Where(k => k.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase) && k != "GIT_OPTIONAL_LOCKS").ToArray()) psi.Environment.Remove(key);
+        if (localOnly)
+        {
+            psi.Environment["LC_ALL"] = "C";
+            psi.Environment["GIT_ALLOW_PROTOCOL"] = "";
+            psi.Environment["GIT_NO_LAZY_FETCH"] = "1";
+            psi.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        }
         return psi;
     }
     public static Task<GitResult> Run(string root, params string[] args) => RunWithInput(root, null, args);
+    internal static Task<GitResult> RunLocal(string root, params string[] args) => RunProcess(root, null, true, args);
 
-    internal static async Task<GitResult> RunWithInput(string root, string? input, params string[] args)
+    internal static Task<GitResult> RunWithInput(string root, string? input, params string[] args) => RunProcess(root, input, false, args);
+
+    private static async Task<GitResult> RunProcess(string root, string? input, bool localOnly, string[] args)
     {
-        var info = Info(root, args);
+        var info = Info(root, args, localOnly);
         info.RedirectStandardInput = input != null;
         if (input != null) info.StandardInputEncoding = new UTF8Encoding(false);
         using var p = Process.Start(info) ?? throw new HermesException("Git을 실행할 수 없습니다.");
@@ -33,6 +43,18 @@ public static class GitRunner
         try { await Task.WhenAll(p.WaitForExitAsync(), output, FeedAsync()).WaitAsync(TimeSpan.FromSeconds(30)); }
         catch { if (!p.HasExited) p.Kill(true); throw; }
         return new(p.ExitCode, Encoding.UTF8.GetString(await output), Safety.Redact(await error));
+    }
+    internal static async Task<byte[]> LocalBlob(string root, string objectId)
+    {
+        if (!System.Text.RegularExpressions.Regex.IsMatch(objectId, @"\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z"))
+            throw new HermesException("Invalid Git blob.");
+        await RepositoryRoot(root);
+        using var process = Process.Start(Info(root, ["cat-file", "blob", objectId], localOnly: true)) ?? throw new HermesException("Git is unavailable.");
+        var output = ReadBounded(process.StandardOutput.BaseStream, 16_000_000); var error = process.StandardError.ReadToEndAsync();
+        try { await Task.WhenAll(process.WaitForExitAsync(), output).WaitAsync(TimeSpan.FromSeconds(30)); }
+        catch { if (!process.HasExited) process.Kill(true); throw; }
+        if (process.ExitCode != 0) throw new HermesException(Safety.Redact(await error));
+        return await output;
     }
     public static async Task<byte[]> Archive(string root, string commit)
     {

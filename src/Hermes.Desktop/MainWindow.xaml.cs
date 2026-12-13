@@ -308,26 +308,34 @@ public partial class MainWindow : Window
     private async Task RegisterProjectAsync()
     {
         if (registeringProject) return;
-        var dialog = new OpenFolderDialog { Title = "등록할 프로젝트 폴더 선택 · 로컬 Git에 저장" };
+        var dialog = new OpenFolderDialog { Title = "프로젝트 폴더 선택 · 이 PC에서만 사용" };
         if (dialog.ShowDialog(this) != true) return;
         registeringProject = true;
         try
         {
-            Footer.Text = "프로젝트를 로컬 Git에 저장하는 중…";
-            var project = await desk.RegisterWithGitAsync(dialog.FolderName);
-            project.FullPermissions = true;
-            project.BrowserEnabled = true;
-            desk.Save();
+            Footer.Text = "프로젝트 폴더와 로컬 Git 확인 중…";
+            var project = await RegisterLocalProject(dialog.FolderName);
+            var git = await LocalProjectGit.Inspect(project.Root);
+            var backupStatus = await SyncLocalBackup(project);
             Projects.SelectedItem = project;
             fileDirectory = "";
             Refresh();
             RefreshFiles();
-            Footer.Text = "프로젝트 등록 · 로컬 Git 저장 완료";
+            Footer.Text = "프로젝트 등록 · " + (git.State == LocalGitState.ExistingFolder ? "로컬 Git 없이 열었습니다." : git.Detail) + backupStatus;
         }
         finally { registeringProject = false; }
     }
-    private void NewTask_Click(object sender, RoutedEventArgs e)
-    { if (CurrentProject == null) { Footer.Text = "프로젝트를 먼저 등록하세요."; return; } ArchivedOnly.IsChecked = false; Search.Clear(); CurrentProject.BrowserEnabled = true; var task = desk.NewTask(CurrentProject, "작업 " + DateTime.Now.ToString("MM-dd HH:mm")); Tasks.SelectedItem = task; RenderTask(); }
+    private async void NewTask_Click(object sender, RoutedEventArgs e) => await Guard(async () =>
+    {
+        if (CurrentProject is not { } selected) { Footer.Text = "프로젝트를 먼저 등록하세요."; return; }
+        // Old registrations without Git are offered setup the first time the user starts a chat.
+        await RegisterLocalProject(selected.Root);
+        var backupStatus = await SyncLocalBackup(selected);
+        if (CurrentProject != selected) return;
+        ArchivedOnly.IsChecked = false; Search.Clear(); selected.BrowserEnabled = true;
+        var task = desk.NewTask(selected, "작업 " + DateTime.Now.ToString("MM-dd HH:mm")); Tasks.SelectedItem = task; RenderTask();
+        if (backupStatus.Length > 0) Footer.Text = selected.Name + backupStatus;
+    });
     private void Search_Changed(object sender, TextChangedEventArgs e) { if (desk != null && !refreshing) Refresh(); }
     private void SearchScope_Changed(object sender, RoutedEventArgs e) { if (desk != null && !refreshing) Refresh(); }
     private async void IsolatedTask_Click(object sender, RoutedEventArgs e) => await Guard(async () =>
@@ -339,10 +347,15 @@ public partial class MainWindow : Window
         Search.Clear(); Projects.SelectedItem = result.Project; Refresh(); Tasks.SelectedItem = result.Task; RenderTask(); RefreshFiles();
         Footer.Text = "새 worktree 등록됨 · 원본 미커밋 변경은 복사하지 않음 · 자동 삭제 없음";
     });
-    private void Project_Selected(object sender, SelectionChangedEventArgs e)
+    private async void Project_Selected(object sender, SelectionChangedEventArgs e)
     {
         if (refreshing || selectingConversation || desk == null) return;
         ResetProjectViews(); Refresh(); RefreshFiles();
+        if (CurrentProject is { } selected && desk.State.LocalGitBackupRoot != null && !registeringProject)
+        {
+            var backupStatus = await SyncLocalBackup(selected);
+            if (CurrentProject == selected && backupStatus.Length > 0) Footer.Text = selected.Name + backupStatus;
+        }
     }
     private void ResetProjectViews()
     { fileDirectory = ""; FilePreview.Clear(); ChangedFiles.ItemsSource = null; Diff.Clear(); }
