@@ -121,6 +121,8 @@ public partial class App : Application
             { window.Show(); window.Dispatcher.BeginInvoke(async () => { try { await window.RunSimpleSettingsChecks(data); await window.ShutdownController(); Shutdown(0); } catch (Exception ex) { File.WriteAllText(Path.Combine(data, "simple-settings-error.txt"), ex.ToString()); await window.ShutdownController(); Shutdown(1); } }); }
             else if (e.Args.Contains("--provider-settings-smoke"))
             { window.Show(); window.Dispatcher.BeginInvoke(async () => { try { await window.RunProviderSettingsChecks(data); await window.ShutdownController(); Shutdown(0); } catch (Exception ex) { File.WriteAllText(Path.Combine(data, "provider-settings-error.txt"), ex.ToString()); await window.ShutdownController(); Shutdown(1); } }); }
+            else if (e.Args.Contains("--window-frame-smoke"))
+            { window.Show(); window.Dispatcher.BeginInvoke(async () => { try { await window.RunWindowFrameChecks(data); await window.ShutdownController(); Shutdown(0); } catch (Exception ex) { File.WriteAllText(Path.Combine(data, "window-frame-error.txt"), ex.ToString()); await window.ShutdownController(); Shutdown(1); } }); }
             else if (e.Args.Contains("--maximize-smoke"))
             { window.Show();window.Dispatcher.BeginInvoke(async()=>{try{await window.RunMaximizeChecks(data);await window.ShutdownController();Shutdown(0);}catch{await window.ShutdownController();Shutdown(1);}}); }
             else if (e.Args.Contains("--image-api-smoke"))

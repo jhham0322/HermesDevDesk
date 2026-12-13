@@ -30,7 +30,7 @@ public partial class MainWindow : Window
     private sealed record ApprovalDisplay(ServerRequest Request) { public override string ToString() => Request.Method.Replace("item/", "") + "\n" + Request.Params.Text("threadId")[..Math.Min(8, Request.Params.Text("threadId").Length)]; }
     public MainWindow(string data)
     {
-        InitializeComponent(); Title = "Hermes DevDesk " + AppVersion.Current; AppVersionLabel.Text = "Hermes " + AppVersion.Current; InitializeMaximizeBounds();
+        InitializeComponent(); Title = "Hermes DevDesk " + AppVersion.Current; AppVersionLabel.Text = "Hermes " + AppVersion.Current; InitializeMaximizeBounds(); InitializeWindowFrame();
         desk = new(data, a => Dispatcher.BeginInvoke(a)); desk.Changed += Refresh; desk.StreamChanged += QueueRefresh; desk.TranscriptStreamChanged += QueueTranscriptRefresh;
         ShowProgressSummaries.IsChecked = desk.State.Desktop.ShowProgressSummaries;
         InitializeWindowPersistence();

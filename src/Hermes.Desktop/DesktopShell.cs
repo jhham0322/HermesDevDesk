@@ -85,6 +85,8 @@ public partial class MainWindow
         var light = new[] { "#FFFFFF", "#FAF9F8", "#F2F1F0", "#202020", "#777777", "#E8E7E6", "#F1F0EF", "#EEEDEB", "#222222", "#F5F5F5" };
         var dark = new[] { "#191919", "#202020", "#252525", "#ECECEC", "#A1A1A1", "#353535", "#2B2B2B", "#363636", "#ECECEC", "#242424" };
         for (var i = 0; i < keys.Length; i++) Application.Current.Resources[keys[i]] = new SolidColorBrush((Color)ColorConverter.ConvertFromString((desk.State.Desktop.DarkTheme ? dark : light)[i]));
+        Application.Current.Resources["WindowEdgeActive"] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(desk.State.Desktop.DarkTheme ? "#797F86" : "#90979F"));
+        Application.Current.Resources["WindowEdgeInactive"] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(desk.State.Desktop.DarkTheme ? "#5D636B" : "#AAB1B8"));
         conversationStamp = "";
         TaskStatus.Text = "";
         sidebarStamp = "";
