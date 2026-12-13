@@ -6,7 +6,7 @@ internal static class JavaStylePreview
 {
     private static readonly Regex Hunk = new(@"^@@ -[0-9]+(?:,[0-9]+)? \+([0-9]+)(?:,[0-9]+)? @@",RegexOptions.CultureInvariant);
 
-    internal static string Report(string root,string relative,string diff,bool isNew)
+    internal static string Report(string root,string relative,string diff,bool isNew,int? exactChangedLine = null,string declaredEncoding = "")
     {
         if(!relative.EndsWith(".java",StringComparison.OrdinalIgnoreCase)) return "";
         try {
@@ -22,13 +22,13 @@ internal static class JavaStylePreview
             var style=ProjectSourceText.Read(root,".editorconfig").Text;
             if(!TryStyle(style,Path.GetFileName(relative),out var spaces,out var trim)) return "";
             if(!spaces&&!trim)return "";
-            var source=ProjectSourceText.Read(root,relative).Text;
+            var source=ProjectSourceText.Read(root,relative,declaredEncoding).Text;
             if(source.Contains("\"\"\"") || source.Contains("/*") || source.Contains("\\u"))
                 return "\n[Java: 텍스트 블록·블록 주석·유니코드 이스케이프가 있어 포맷 검사는 생략했습니다. 파일은 바꾸지 않았습니다.]";
-            var issues=Find(source,diff,isNew,spaces,trim);
+            var issues=Find(source,diff,isNew,spaces,trim,exactChangedLine);
             if(issues.Count==0)return "";
             return "\n[Java 변경행 스타일 확인 · 읽기 전용]\n" + string.Join("\n",issues.Select(i=>"  "+i))+"\n";
-        } catch(IOException ex) {
+        } catch(Exception ex) when (ex is IOException or UnauthorizedAccessException) {
             return "\n[Java 변경행 포맷 확인을 건너뜀: " + Safety.Redact(ex.Message) + "]";
         }
     }
@@ -59,11 +59,12 @@ internal static class JavaStylePreview
         return seenRoot;
     }
 
-    internal static IReadOnlyList<string> Find(string source,string diff,bool isNew,bool spaces,bool trim)
+    internal static IReadOnlyList<string> Find(string source,string diff,bool isNew,bool spaces,bool trim,int? exactChangedLine = null)
     {
         var lines=source.Replace("\r\n","\n").Replace('\r','\n').Split('\n');
         var changed=new HashSet<int>();
-        if(!isNew) {
+        if(exactChangedLine is { } changedLine) changed.Add(changedLine);
+        else if(!isNew) {
             int current=0; bool inside=false;
             foreach(var row in diff.Split('\n')) {
                 var match=Hunk.Match(row);

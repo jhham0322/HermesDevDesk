@@ -125,11 +125,14 @@ public sealed class ProjectMcpServer
                 var original = ProjectSourceText.Read(root,target,args.Text("encoding"));
                 var before = args.Text("oldText"); var after = args.Text("newText");
                 if (Safety.Redact(before)!=before || Safety.Redact(after)!=after) throw new HermesException("Secret-bearing text is not accepted by this edit tool.");
-                var output = ProjectSourceText.ReplaceLiteral(original,before,after);
+                var output = ProjectSourceText.ReplaceLiteral(original,before,after,out var changedLine);
                 if (!await Confirm("Replace one exact span in " + target + "\n\nBefore:\n" + before + "\n\nAfter:\n" + after).ConfigureAwait(false))
                     return Result("HERMES_MCP_DECLINED: no file changed");
                 ProjectSourceText.Save(root,target,original.Bytes,output);
-                return Result("Replaced one span in " + target + "; untouched bytes preserved.");
+                var check = !target.EndsWith(".java",StringComparison.OrdinalIgnoreCase) ? "" : changedLine is int row
+                    ? JavaStylePreview.Report(root,target,"",false,row,args.Text("encoding"))
+                    : "\n[Java: 여러 줄 스타일은 변경 검토에서 확인하세요. 자동 포맷하지 않았습니다.]";
+                return Result("Replaced one span in " + target + "; untouched bytes preserved." + check);
             case "error_demo": return Result("HERMES_MCP_EXPECTED_ERROR", true);
             case "request_confirmation":
                 var message = args.Text("message"); if (message.Length is < 1 or > 2000) throw new HermesException("Confirmation message length");
@@ -142,7 +145,7 @@ public sealed class ProjectMcpServer
                 if (File.Exists(path) || Directory.Exists(path) || !Directory.Exists(Path.GetDirectoryName(path))) throw new HermesException("New file in an existing project directory required; existing data preserved");
                 if (!await Confirm("Create NEW project file " + relative + "\n\n" + Safety.Redact(text)).ConfigureAwait(false)) return Result("HERMES_MCP_DECLINED: no file created");
                 ProjectSourceText.Save(root, relative, null, ProjectSourceText.EncodeNew(Safety.Redact(text)));
-                return Result("Created " + relative);
+                return Result("Created " + relative + JavaStylePreview.Report(root,relative,"",true));
             default: throw new HermesException("Unknown or disabled local MCP tool");
         }
     }

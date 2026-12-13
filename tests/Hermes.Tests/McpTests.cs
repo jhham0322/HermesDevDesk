@@ -29,14 +29,15 @@ internal static class McpTests
         var declined = await ConfirmCall(false, "declined.txt"); Check(!File.Exists(Path.Combine(root, "declined.txt")) && declined.GetRawText().Contains("DECLINED"), "MCP decline preserves filesystem");
         await ConfirmCall(true, "approved.txt"); Check(File.ReadAllText(Path.Combine(root, "approved.txt")) == "HERMES_MCP_WRITE_OK", "MCP accepted one-off confirmation creates only new scoped file");
         var conflict = await session.CallAsync("write_project_note", JsonSerializer.SerializeToElement(new { relativePath = "approved.txt", text = "NO_OVERWRITE" })); Pump(); Check(conflict.Property("isError") is { ValueKind: JsonValueKind.True } && File.ReadAllText(Path.Combine(root, "approved.txt")) == "HERMES_MCP_WRITE_OK", "MCP existing data conflict rejected");
+        File.WriteAllText(Path.Combine(root,".editorconfig"),"root = true\n[*.java]\ntrim_trailing_whitespace = true\n");
         var java = Path.Combine(root, "Scoped.java");
         var cp949 = System.Text.CodePagesEncodingProvider.Instance.GetEncoding(949)!;
-        var oldBytes = cp949.GetBytes("class Demo {\r\n    // 지켜야 할 주석\r\n    String s = \"기존\";\r\n}\r\n");
-        var newBytes = cp949.GetBytes("class Demo {\r\n    // 지켜야 할 주석\r\n    String s = \"신규\";\r\n}\r\n");
+        var oldBytes = cp949.GetBytes("class Demo {\r\n    // 지켜야 할 주석 \r\n    String s = \"기존\";\r\n}\r\n");
+        var newBytes = cp949.GetBytes("class Demo {\r\n    // 지켜야 할 주석 \r\n    String s = \"신규\"; \r\n}\r\n");
         File.WriteAllBytes(java, oldBytes);
         async Task<JsonElement> ConfirmEdit(bool accept, bool stale = false)
         {
-            var call = session.CallAsync("replace_project_text", JsonSerializer.SerializeToElement(new { relativePath = "Scoped.java", oldText = "기존", newText = "신규", encoding = "cp949" }));
+            var call = session.CallAsync("replace_project_text", JsonSerializer.SerializeToElement(new { relativePath = "Scoped.java", oldText = "기존\";", newText = "신규\"; ", encoding = "cp949" }));
             var deadline = DateTime.UtcNow.AddSeconds(15);
             while (session.Approvals.Count == 0 && !call.IsCompleted && DateTime.UtcNow < deadline) { Pump(); await Task.Delay(25); }
             Pump();
@@ -52,6 +53,8 @@ internal static class McpTests
         File.WriteAllBytes(java,oldBytes);
         var accepted=await ConfirmEdit(true);
         Check(accepted.Property("isError")?.ValueKind != JsonValueKind.True && File.ReadAllBytes(java).SequenceEqual(newBytes), "Actual MCP accepted edit preserves CP949/CRLF and untouched Korean source bytes");
+        var report=accepted.GetProperty("content")[0].GetProperty("text").GetString()!;
+        Check(report.Contains("L3:") && !report.Contains("L2:"), "Approved Java edit automatically checks only the changed line and does not format untouched code");
         await session.RefreshAsync(); Pump(); Check(session.Tools.Count == 6, "MCP inventory refresh after errors");
         File.WriteAllText(reportPath, JsonSerializer.Serialize(new { checks = records, modelCalls = 0, credentials = "none", source = "official public CLI + built-in local MCP", root }, new JsonSerializerOptions { WriteIndented = true }));
     }

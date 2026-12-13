@@ -46,7 +46,11 @@ internal static class ProjectSourceText
         ?? throw new HermesException("CP949 is unavailable; no automatic conversion or edit was made.");
 
     internal static byte[] ReplaceLiteral(Snapshot snapshot, string oldText, string newText)
+        => ReplaceLiteral(snapshot,oldText,newText,out _);
+
+    internal static byte[] ReplaceLiteral(Snapshot snapshot, string oldText, string newText, out int? exactChangedLine)
     {
+        exactChangedLine=null;
         if (oldText.Length is < 1 or > 4000 || newText.Length is < 1 or > 4000 || oldText == newText ||
             oldText.Contains('\0') || newText.Contains('\0') || newText.Contains('\uFFFD'))
             throw new HermesException("A nonempty exact before/after text span of at most 4,000 characters is required.");
@@ -60,6 +64,8 @@ internal static class ProjectSourceText
         var index = snapshot.Text.IndexOf(oldText, StringComparison.Ordinal);
         if (index < 0 || snapshot.Text.IndexOf(oldText, index + 1, StringComparison.Ordinal) >= 0)
             throw new HermesException("Exact source span was missing or not unique. No file changed.");
+        if (!Terminator.IsMatch(oldText) && !Terminator.IsMatch(newText))
+            exactChangedLine=Terminator.Count(snapshot.Text.AsSpan(0,index))+1;
         try {
             var start = snapshot.BomBytes + snapshot.Encoding.GetByteCount(snapshot.Text.AsSpan(0,index));
             var end = start + snapshot.Encoding.GetByteCount(oldText);
