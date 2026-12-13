@@ -23,7 +23,7 @@ public sealed record OfflineApiReport(int? HttpStatus, string HttpMeaning, strin
     }
 }
 
-public static class OfflineApiInspection
+public static partial class OfflineApiInspection
 {
     public const int MaxInputCharacters = 192_000;
     private const int MaxNodes = 6_000, MaxFindings = 128;

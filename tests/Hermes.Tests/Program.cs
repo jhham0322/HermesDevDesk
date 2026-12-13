@@ -17,7 +17,9 @@ if (args.Contains("--offline-api-journey"))
 
 if (args.Contains("--offline-api-inspection"))
 {
-    var apiCount=0; OfflineApiInspectionTests.Run((ok, label) => { if (!ok) throw new IOException(label); apiCount++; Console.WriteLine("PASS " + label); });
+    var apiCount=0; Action<bool,string> apiAssert=(ok,label)=>{ if (!ok) throw new IOException(label); apiCount++; Console.WriteLine("PASS " + label); };
+    OfflineApiInspectionTests.Run(apiAssert);
+    SwaggerCoverageTests.Run(apiAssert);
     Console.WriteLine($"Verified {apiCount} offline API cases; network and company inputs not used."); return;
 }
 
@@ -376,6 +378,7 @@ await SimpleGatewayTests.Run(baseDir, Assert);
 await DesktopFeatureTests.Run(baseDir, Assert);
 await ChatGitTests.Run(Path.Combine(baseDir, "chat-git"), Assert);
 OfflineApiInspectionTests.Run(Assert);
+SwaggerCoverageTests.Run(Assert);
 ApiJourneyTests.Run(Assert);
 await LocalProjectGitTests.Run(Path.Combine(baseDir, "local-project-git"), Assert);
 await GitBranchFileTests.Run(Path.Combine(baseDir, "git-branch-files"), Assert);

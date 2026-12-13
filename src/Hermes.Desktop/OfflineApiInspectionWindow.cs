@@ -28,6 +28,9 @@ internal sealed class OfflineApiInspectionWindow : Window
     private readonly Button clear = new() { Content = "입력 지우기" };
     private readonly TextBlock captureNotice = new() { TextWrapping = TextWrapping.Wrap };
     private ApiJourneyContractCapture? seededCapture;
+    private readonly SwaggerCoveragePane swagger;
+    private readonly TabControl inspectionTabs;
+    private readonly TabItem swaggerTab;
     private static TextBox Editor() => new() { AcceptsReturn = true, MaxLength = OfflineApiInspection.MaxInputCharacters,
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
         FontFamily = new("Consolas"), IsUndoEnabled = false };
@@ -44,19 +47,32 @@ internal sealed class OfflineApiInspectionWindow : Window
         Inline(controls, "OpenAPI 메서드", method); Inline(controls, "계약 경로", operation);
         Inline(controls, "현재 HTTP 상태", statusCode); Inline(controls, "이전 HTTP 상태", oldStatus); Inline(controls, "업무 코드 Pointer", business);
         Inline(controls, "상관 ID Pointer", correlation);
-        var tabs = new TabControl { Height = 265, Margin = new Thickness(0, 8, 0, 0) }; top.Children.Add(tabs);
+        var tabs = inspectionTabs = new TabControl { Height = 265, Margin = new Thickness(0, 8, 0, 0) }; top.Children.Add(tabs);
         tabs.Items.Add(Tab("계약", "JSON Schema(요청 기준) 또는 JSON OpenAPI 3.x. 계약 파일의 경로를 정확히 선택하세요. 예시 값은 필수값이 아닙니다.", contract));
         tabs.Items.Add(Tab("현재 요청", "실제로 보낸 요청의 민감 정보를 가린 JSON을 붙여넣으세요.", request));
         tabs.Items.Add(Tab("현재 응답", "실제 HTTP 상태는 위에, 민감 정보를 가린 JSON 응답은 여기에 입력하세요.", response));
         tabs.Items.Add(Tab("이전 정상 요청", "실제로 성공했던 요청 또는 이전 코드의 검증된 비교용 요청을 붙여넣으세요. 없으면 비워 두세요.", oldRequest));
         tabs.Items.Add(Tab("이전 정상 응답", "해당 이전 요청의 응답 본문을 붙여넣으세요. 이전 HTTP 상태는 위에 따로 입력합니다.", oldResponse));
         tabs.Items.Add(Tab("서버 증빙", "선택: receipt(kind: server-receipt), parsing(kind: server-parse), effect(kind: readback) 아래에 requestId·kind·observed:true. 선택 diagnostic(kind: server-field-error, pointer 포함). 동일 요청의 실제 기록만 옮기세요.", evidence));
+        swagger = new SwaggerCoveragePane((editor, report) =>
+        {
+            if (LoadLocal(editor)) report(result.Text);
+        });
+        swaggerTab = new TabItem { Header = "Swagger 검사", Content = swagger };
+        tabs.Items.Add(swaggerTab);
         var action = new WrapPanel { Margin = new Thickness(0, 8, 0, 6) };
         var sample = new Button { Content = "합성 예시 보기" }; action.Children.Add(inspect); action.Children.Add(clear); action.Children.Add(sample);
         var journey = new Button { Content = "API 체커 · 요청 흐름…" };
         journey.Click += (_, _) => new ApiJourneyWindow { Owner=this }.ShowDialog();
         action.Children.Add(journey); top.Children.Add(action);
         dock.Children.Add(result);
+        tabs.SelectionChanged += (_, args) =>
+        {
+            if (!ReferenceEquals(args.Source, tabs)) return;
+            var show = ReferenceEquals(tabs.SelectedItem, swaggerTab);
+            tabs.Height = show ? 465 : 265;
+            controls.Visibility = action.Visibility = result.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+        };
         inspect.Click += (_, _) => Run();
         clear.Click += (_, _) => Clear();
         sample.Click += (_, _) =>
@@ -65,7 +81,7 @@ internal sealed class OfflineApiInspectionWindow : Window
                 MessageBox.Show(this, "현재 임시 입력을 합성 예시로 바꿀까요?", "합성 예시", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
             SetExample();
         };
-        Closed += (_, _) => Clear();
+        Closed += (_, _) => { Clear(); swagger.Clear(); };
         if (capture != null)
         {
             seededCapture = capture;
@@ -93,31 +109,32 @@ internal sealed class OfflineApiInspectionWindow : Window
         dock.Children.Add(editor); load.Click += (_, _) => LoadLocal(editor);
         return new() { Header = name, Content = dock };
     }
-    private void LoadLocal(TextBox target)
+    private bool LoadLocal(TextBox target)
     {
-        if (target.IsReadOnly) { result.Text = "선택한 관측 캡처는 바꾸지 않습니다. 직접 비교하려면 입력을 지우세요."; return; }
+        if (target.IsReadOnly) { result.Text = "선택한 관측 캡처는 바꾸지 않습니다. 직접 비교하려면 입력을 지우세요."; return true; }
         var picker = new OpenFileDialog { Title = "이 PC에 저장된 민감정보 제거 JSON 선택", Filter = "JSON|*.json", Multiselect = false, AddToRecent = false };
-        if (picker.ShowDialog(this) != true) return;
+        if (picker.ShowDialog(this) != true) return false;
         try
         {
             var path = picker.FileName;
             if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\", StringComparison.Ordinal) ||
                 new DriveInfo(Path.GetPathRoot(path)!).DriveType is not (DriveType.Fixed or DriveType.Removable))
-            { result.Text = "직접 연결된 이 PC의 폴더만 읽을 수 있습니다."; return; }
+            { result.Text = "직접 연결된 이 PC의 폴더만 읽을 수 있습니다."; return true; }
             Safety.RejectReparseAncestors(path);
             if (!File.Exists(path) || new FileInfo(path).Length > OfflineApiInspection.MaxInputCharacters * 4L + 3)
-            { result.Text = "파일이 없거나 검사할 수 있는 크기를 넘었습니다."; return; }
+            { result.Text = "파일이 없거나 검사할 수 있는 크기를 넘었습니다."; return true; }
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             using var reader = new StreamReader(stream, new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: false);
             var buffer = new char[OfflineApiInspection.MaxInputCharacters + 2];
             var count = reader.ReadBlock(buffer, 0, buffer.Length);
             var value = new string(buffer, 0, count).TrimStart('\uFEFF');
-            if (value.Length > OfflineApiInspection.MaxInputCharacters) { result.Text = "텍스트 길이 제한을 넘었습니다."; return; }
+            if (value.Length > OfflineApiInspection.MaxInputCharacters) { result.Text = "텍스트 길이 제한을 넘었습니다."; return true; }
             target.Text = value;
             result.Clear();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         { result.Text = "이 파일을 읽을 수 없습니다. 로컬 UTF-8 JSON을 확인하세요."; }
+        return true;
     }
     private void Run()
     {
@@ -175,6 +192,12 @@ internal sealed class OfflineApiInspectionWindow : Window
     }
     internal void VerifyFixture(string proof)
     {
+        var previous = inspectionTabs.SelectedItem;
+        inspectionTabs.SelectedItem = swaggerTab;
+        UpdateLayout();
+        if (!swagger.IsVisible) throw new InvalidOperationException("Swagger coverage tab was not visible.");
+        swagger.VerifySynthetic();
+        inspectionTabs.SelectedItem = previous;
         SetExample(); inspect.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if (!result.Text.Contains("HTTP: 200") || !result.Text.Contains("응답 JSON 업무 코드: 300") ||
             !result.Text.Contains("$.target.name") || result.Text.Contains("[불일치] 요청 $.count") ||
@@ -183,6 +206,6 @@ internal sealed class OfflineApiInspectionWindow : Window
         clear.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if (contract.Text.Length + response.Text.Length + request.Text.Length + oldRequest.Text.Length + oldResponse.Text.Length + result.Text.Length != 0)
             throw new IOException("Offline inspector Clear retained input.");
-        File.WriteAllText(proof, "WPF offline JSON inspector: HTTP/business split, real missing field only, unverified effect, no retained data.");
+        File.WriteAllText(proof, "WPF offline JSON inspector: HTTP/business split, real missing field only, unverified effect. Swagger: visible tab, no-evidence and verified rows, editing invalidates stale results, no retained data.");
     }
 }
