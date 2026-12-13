@@ -64,6 +64,14 @@ public partial class MainWindow
             Decorator decorator => CountImages(decorator.Child), _ => 0
         };
         Check(CountImages(MessageStack) == 1, "only originating final assistant card renders");
+        var viewer = InlineChatImages.CreateViewer(this, root, markdown);
+        Check(viewer.Content is DockPanel pane && pane.Children.OfType<Image>().Single().Source is BitmapSource
+            { PixelWidth: 800, PixelHeight: 400 } && pane.Children.OfType<Button>().Single().IsCancel,
+            "in-app viewer uses larger validated bitmap and Escape-close");
+        viewer.Close();
+        var invalidViewer = InlineChatImages.CreateViewer(this, root, "../outside.png");
+        Check(CountImages(invalidViewer.Content as DependencyObject) == 0, "viewer still rejects outside paths");
+        invalidViewer.Close();
         var other = desk.NewTask(project, "Other chat fixture");
         Refresh(); Tasks.SelectedItem = other; RenderTask();
         Check(CountImages(MessageStack) == 0, "no cross-chat preview");

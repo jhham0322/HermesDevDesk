@@ -374,7 +374,7 @@ public partial class MainWindow
             if (language != null && ticks >= fenceLength) { CodeBlock(); language = null; continue; }
             if (language != null) { code.Add(line); continue; }
             if (imageRoot != null && inlineImageCount < 3 && InlineChatImages.FromLine(imageRoot, line) is { } preview)
-            { panel.Children.Add(preview); inlineImageCount++; prose = null; continue; }
+            { panel.Children.Add(InlineChatImages.WithViewer(this, imageRoot, line, preview)); inlineImageCount++; prose = null; continue; }
             if (line.Length == 0) { if (prose != null) prose.Document.Blocks.Add(new Paragraph { Margin = new Thickness(0), FontSize = 4 }); continue; }
             var value = line; var size = 20.0; var bold = false;
             if (value.StartsWith("### ", StringComparison.Ordinal)) { value = value[4..]; size = 17; bold = true; }

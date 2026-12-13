@@ -17,7 +17,7 @@ internal static partial class InlineChatImages
 
     // A standalone Markdown image, image link, or file path. Arbitrary prose and code fences
     // are never interpreted as output files, and only a completed agent card calls this.
-    internal static Image? FromLine(string root, string line)
+    internal static Image? FromLine(string root, string line, int longSide = PreviewLongSide)
     {
         if (line.Length > 1024) return null;
         var target = line.Trim();
@@ -59,10 +59,10 @@ internal static partial class InlineChatImages
             bitmap.BeginInit();
             bitmap.CacheOption = BitmapCacheOption.OnLoad;
             bitmap.StreamSource = pixels;
-            if (frame.PixelWidth >= frame.PixelHeight && frame.PixelWidth > PreviewLongSide)
-                bitmap.DecodePixelWidth = PreviewLongSide;
-            else if (frame.PixelHeight > PreviewLongSide)
-                bitmap.DecodePixelHeight = PreviewLongSide;
+            if (frame.PixelWidth >= frame.PixelHeight && frame.PixelWidth > longSide)
+                bitmap.DecodePixelWidth = longSide;
+            else if (frame.PixelHeight > longSide)
+                bitmap.DecodePixelHeight = longSide;
             bitmap.EndInit();
             bitmap.Freeze();
             if (label.Length == 0) label = Path.GetFileName(path);
@@ -71,13 +71,51 @@ internal static partial class InlineChatImages
             or NotSupportedException or System.Runtime.InteropServices.COMException or InvalidOperationException)
         { return null; }
 
-        var image = new Image { Source = bitmap, MaxWidth = PreviewLongSide, MaxHeight = PreviewLongSide,
+        var image = new Image { Source = bitmap, MaxWidth = longSide, MaxHeight = longSide,
             StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left,
             Margin = new Thickness(0, 6, 0, 10) };
         if (label.Length > 160) label = label[..160];
         AutomationProperties.SetName(image, label);
         image.ToolTip = label;
         return image;
+    }
+
+    internal static StackPanel WithViewer(Window owner, string root, string line, Image thumbnail)
+    {
+        var card = new StackPanel();
+        card.Children.Add(thumbnail);
+        var open = new Button { Content = "결과 크게 보기", HorizontalAlignment = HorizontalAlignment.Left,
+            Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 0, 10) };
+        AutomationProperties.SetName(open, "이미지 크게 보기: " + AutomationProperties.GetName(thumbnail));
+        open.Click += (_, _) => CreateViewer(owner, root, line).ShowDialog();
+        card.Children.Add(open);
+        return card;
+    }
+
+    internal static Window CreateViewer(Window owner, string root, string line)
+    {
+        // Read and validate again on click: a moved or changed file is never opened by the shell.
+        var image = FromLine(root, line, 1600);
+        var view = new DockPanel { Margin = new Thickness(16) };
+        var close = new Button { Content = "닫기", IsCancel = true, MinWidth = 72,
+            HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
+        DockPanel.SetDock(close, Dock.Bottom);
+        view.Children.Add(close);
+        if (image != null)
+        {
+            image.HorizontalAlignment = HorizontalAlignment.Center;
+            image.VerticalAlignment = VerticalAlignment.Center;
+            view.Children.Add(image);
+        }
+        else view.Children.Add(new TextBlock { Text = "이미지를 열 수 없습니다. 파일이 이동했거나 변경됐을 수 있어요.",
+            TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+        return new Window
+        {
+            Owner = owner, Title = image == null ? "이미지 결과" : AutomationProperties.GetName(image),
+            Content = view, Width = 940, Height = 760, MinWidth = 300, MinHeight = 220,
+            MaxWidth = SystemParameters.WorkArea.Width, MaxHeight = SystemParameters.WorkArea.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false
+        };
     }
 
     private static bool HasExpectedSignature(ReadOnlySpan<byte> bytes, string extension) => extension switch
