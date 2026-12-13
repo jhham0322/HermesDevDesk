@@ -13,6 +13,8 @@
 *.pfx
 *.p12
 *.pem
+# Reviewed public SPKI only; payload packages still reject all PEM files.
+!docs/stable-release-server-public.pem
 *.key
 *.log
 state.json

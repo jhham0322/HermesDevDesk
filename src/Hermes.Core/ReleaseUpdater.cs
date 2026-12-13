@@ -24,31 +24,64 @@ public sealed class ReleaseUpdater : IDisposable
         kn14KB00LcrE6EcXEwcvwxh6eFJwSG5WDZOMaUotiPA9AgMBAAE=
         -----END PUBLIC KEY-----
         """;
+    private static readonly Version TrustBridge = new(0, 8, 94);
+    private static readonly string ProductionServerPublicKey = """
+        -----BEGIN PUBLIC KEY-----
+        MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA8EjwAZVku1zWBVzWh5HQ
+        T4fdlvjTaQdmBNF0bmyrsS6i5vbhxRpeB7zl+pb6vDdWrVzQnwkLYfmgprHGk6Cz
+        FVHNaDO2r1hREulkGx890G9CEsSZrKEBjmcbV5mjnMHlo2ageRZH5ZLHX9o6K9Us
+        p+zsc87AuTctfDmIku+MMN9DglOZFSrjdvsmdN28dL845FAvFFrSWJ1RrU5M+91D
+        3OGbuqWoJ3zzkRyOXeMKA1sE48q9rEOc4TSq09UkqsZdIhTccVyqmcPOnRd02/7R
+        WLKmANKkRSFCNRR6Wcnav1XTPOS+p3hhXFfZhLMjQIHVNm8seKZqbRFR3ePXFimX
+        rYDfIjwUXC0YFqEEF6liPR6tQTXtHTFcrapxcn6bZ0Va2xa1tOXykLRFDGda2JLm
+        UdQ/9z9CJ3zYZnIO9Jcmc6rTf/oR/KWRH+9Pp86Klw2JQjytd+zbwaQDyHbPKuw0
+        yA/+wEsnJahk0/B3qsQ1gAEeLglvpjOBDmYPcZTJFhudAgMBAAE=
+        -----END PUBLIC KEY-----
+        """;
     private const long MaxInstallerBytes = 1L * 1024 * 1024 * 1024;
     private static readonly Uri Index = new($"https://api.github.com/repos/{Repository}/releases/latest");
+    private static readonly Uri Releases = new($"https://api.github.com/repos/{Repository}/releases?per_page=20");
     private readonly HttpClient http;
+    private readonly RSA? serverPublisher;
     private readonly RSA? publisher;
     public bool HasPublisherPin => publisher != null;
 
     public sealed record Offer(Version Version, string AssetName, bool SignedAssetsPublished);
     public sealed record StagedUpdate(Version Version, string Path, string Sha256, long Bytes);
 
-    public ReleaseUpdater() : this(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, UseDefaultCredentials = false }, ProductionPublisherPublicKey) { }
+    public ReleaseUpdater() : this(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, UseDefaultCredentials = false }, ProductionPublisherPublicKey, ProductionServerPublicKey) { }
 
-    internal ReleaseUpdater(HttpMessageHandler handler, string? pinnedPublicKey)
+    internal ReleaseUpdater(HttpMessageHandler handler, string? pinnedPublicKey, string? serverPublicKey = null)
     {
         http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(25) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("HermesDevDesk-Update");
         http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
-        if (!string.IsNullOrWhiteSpace(pinnedPublicKey))
+        try
         {
-            if (!pinnedPublicKey.Trim().StartsWith("-----BEGIN PUBLIC KEY-----", StringComparison.Ordinal) ||
-                pinnedPublicKey.Contains("PRIVATE KEY", StringComparison.Ordinal))
-                throw new CryptographicException("Only a compiled public publisher key is permitted");
-            publisher = RSA.Create();
-            publisher.ImportFromPem(pinnedPublicKey);
-            if (publisher.KeySize < 3072) throw new CryptographicException("Publisher key too small");
+            if (!string.IsNullOrWhiteSpace(pinnedPublicKey)) publisher = PublicPin(pinnedPublicKey);
+            if (serverPublicKey != null)
+            {
+                serverPublisher = PublicPin(serverPublicKey);
+                if (publisher == null || publisher.ExportSubjectPublicKeyInfo().AsSpan().SequenceEqual(serverPublisher.ExportSubjectPublicKeyInfo()))
+                    throw new CryptographicException("Two distinct publisher pins are required for the bridge");
+            }
         }
+        catch { Dispose(); throw; }
+    }
+
+    private static RSA PublicPin(string pem)
+    {
+        if (!pem.Trim().StartsWith("-----BEGIN PUBLIC KEY-----", StringComparison.Ordinal) ||
+            pem.Contains("PRIVATE KEY", StringComparison.Ordinal))
+            throw new CryptographicException("Only a compiled public publisher key is permitted");
+        var key = RSA.Create();
+        try
+        {
+            key.ImportFromPem(pem);
+            if (key.KeySize < 3072) throw new CryptographicException("Publisher key too small");
+            return key;
+        }
+        catch { key.Dispose(); throw; }
     }
 
     public static bool EligibleForAutomaticInstall(bool pinnedPublisher, bool userOptIn, bool idle,
@@ -71,9 +104,46 @@ public sealed class ReleaseUpdater : IDisposable
 
     public async Task<Offer?> CheckAsync(Version installed, CancellationToken ct)
     {
-        using var response = await Get(Index, false, ct);
-        using var doc = JsonDocument.Parse(await SmallBody(response, 128_000, ct));
-        var release = doc.RootElement;
+        // Legacy clients ask for /latest and know only the original key. Keep that
+        // endpoint on v0.8.94. Never take a URL or a verification key from GitHub.
+        if (installed < TrustBridge)
+        {
+            using var response = await Get(Index, false, ct);
+            using var doc = JsonDocument.Parse(await SmallBody(response, 128_000, ct));
+            var legacy = ParseOffer(doc.RootElement, installed);
+            if (legacy?.Version > TrustBridge) throw new IOException("기존 버전용 업데이트 경로가 올바르지 않습니다.");
+            return legacy;
+        }
+        using var list = await Get(Releases, false, ct);
+        using var page = JsonDocument.Parse(await SmallBody(list, 1_048_576, ct));
+        if (page.RootElement.ValueKind != JsonValueKind.Array || page.RootElement.GetArrayLength() > 20)
+            throw new IOException("안정 릴리스 목록이 올바르지 않습니다.");
+        Version? highest = null;
+        JsonElement selected = default;
+        var duplicates = false;
+        foreach (var release in page.RootElement.EnumerateArray())
+        {
+            if (release.ValueKind != JsonValueKind.Object || release.Property("draft")?.ValueKind != JsonValueKind.False ||
+                release.Property("prerelease")?.ValueKind != JsonValueKind.False) continue;
+            var tag = release.Text("tag_name");
+            if (!tag.StartsWith('v')) continue;
+            Version version;
+            try { version = StableVersion(tag); } catch (IOException) { continue; }
+            if (tag != "v" + ExactVersion(version) || version <= installed || version < highest) continue;
+            duplicates = version == highest;
+            highest = version;
+            selected = release;
+        }
+        if (highest == null) return null;
+        // Pick the version before examining its assets. A broken newest release
+        // must never silently redirect users to an older signed installer.
+        if (duplicates || ParseOffer(selected, installed) is not { SignedAssetsPublished: true } candidate)
+            throw new IOException("최신 안정 버전의 설치 파일 또는 서명 구성이 올바르지 않습니다.");
+        return candidate;
+    }
+
+    private static Offer? ParseOffer(JsonElement release, Version installed)
+    {
         if (release.Property("draft")?.ValueKind != JsonValueKind.False ||
             release.Property("prerelease")?.ValueKind != JsonValueKind.False)
             return null;
@@ -151,8 +221,10 @@ public sealed class ReleaseUpdater : IDisposable
 
     internal (string Sha256, long Bytes) VerifyManifest(byte[] bytes, byte[] signature, Version expected)
     {
-        if (publisher == null || signature.Length != publisher.KeySize / 8 ||
-            !publisher.VerifyData(bytes, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pss))
+        bool Valid(RSA? pin) => pin != null && signature.Length == pin.KeySize / 8 &&
+            pin.VerifyData(bytes, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
+        // Never accept a server signature for the compatibility anchor itself.
+        if (!Valid(publisher) && !(expected > TrustBridge && Valid(serverPublisher)))
             throw new IOException("게시자 서명이 맞지 않아 설치 파일을 받지 않았습니다.");
         using var doc = JsonDocument.Parse(bytes);
         var m = doc.RootElement;
@@ -199,5 +271,5 @@ public sealed class ReleaseUpdater : IDisposable
         }
         return result.ToArray();
     }
-    public void Dispose() { http.Dispose(); publisher?.Dispose(); }
+    public void Dispose() { http.Dispose(); publisher?.Dispose(); serverPublisher?.Dispose(); }
 }
