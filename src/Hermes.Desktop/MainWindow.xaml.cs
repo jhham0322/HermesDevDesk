@@ -403,8 +403,9 @@ public partial class MainWindow : Window
             if (desk.HasPendingModel || (!desk.SubscriptionReady && !desk.CanConnectCompany)) return;
         }
         var prompt = Prompt.Text; var task = CurrentTask;
-        var usePlan = ContinueUntilComplete.IsChecked == true &&
-            !(pendingImages.Count + pendingFiles.Count + pendingSkills.Count == 0 && DeskController.IsPlainConversation(prompt));
+        var hasAttachments = pendingImages.Count + pendingFiles.Count + pendingSkills.Count > 0;
+        var usePlan = ContinueUntilComplete.IsChecked == true && !(!hasAttachments && DeskController.IsPlainConversation(prompt));
+        var textOnly = !hasAttachments && !usePlan;
         if (task == null) { NewTask_Click(this, new RoutedEventArgs()); task = CurrentTask ?? throw new Hermes.Core.HermesException("프로젝트를 선택하세요."); }
         var project = CurrentProject!;
         var images = pendingImages.ToList();
@@ -447,7 +448,7 @@ public partial class MainWindow : Window
         SetInitialConversationTitle(task, prompt);
         var waitingForLocal = desk.ActiveModelConnection?.LocalLauncher != null;
         if (waitingForLocal) { connectingCompany = true; Refresh(); Footer.Text = "선택한 로컬 모델의 Ollama 준비 상태를 확인하는 중입니다…"; }
-        try { await desk.StartAsync(task, prompt, chosenModel, writable, images, skills: skills, effort: effort, files: files, continueUntilComplete: usePlan, requirePlan: usePlan); }
+        try { await desk.StartAsync(task, prompt, chosenModel, writable, images, skills: skills, effort: effort, files: files, continueUntilComplete: usePlan, requirePlan: usePlan, textOnly: textOnly); }
         finally { if (waitingForLocal) { connectingCompany = false; Refresh(); } }
         CompleteSubmittedDraft(task, prompt, images, files, skills);
     });

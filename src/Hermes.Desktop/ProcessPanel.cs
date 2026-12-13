@@ -74,7 +74,7 @@ public partial class MainWindow
         if (!processList.Items.Contains(process) || !processDetails.Text.Contains(process.Goal)) throw new IOException("Process panel does not display run details");
         await desk.StopProcessAsync(process.Id); RefreshProcesses();
         if (process.Active || process.State != "종료됨" || task.Status != "중단됨") throw new IOException("Process panel stop left the loop active");
-        if (ContinueUntilComplete.IsChecked != true) throw new IOException("Completion loop must default on in composer");
+        if (ContinueUntilComplete.IsChecked != false) throw new IOException("Work mode must be opt-in in composer");
         var known = new OperationReceipt { Key = "owned-known-response", ItemId = "owned-item", MethodDigest = "owned-method" };
         process.Operations.Add(known);
         using (var response = JsonDocument.Parse("{\"exitCode\":0,\"stdout\":\"OWNED_RESPONSE\",\"stderr\":\"\"}")) typeof(DeskController).GetMethod("RecordCommandResponse", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(desk, new object?[] { task, known, response.RootElement, true });

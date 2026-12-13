@@ -19,9 +19,10 @@ public sealed class CompanyBridge : IAsyncDisposable
     private string taskId = "connection-check";
     private string turnId = "";
     private string activeModel = "";
-    private sealed class TaskContext(string model)
+    private sealed class TaskContext(string model, bool textOnly)
     {
         public string Model { get; } = model;
+        public bool TextOnly { get; } = textOnly;
         public string TurnId { get; set; } = "";
         public CancellationTokenSource Operation { get; } = new();
     }
@@ -44,9 +45,9 @@ public sealed class CompanyBridge : IAsyncDisposable
         server = new(Handle);
     }
     public void SetAvailableModels(IEnumerable<string> models) { availableModels.Clear(); availableModels.Add(settings.Deployment); foreach (var model in models) availableModels.Add(model); }
-    public void BeginTask(string id, string? model = null) { if (model != null) { if (!availableModels.Contains(model)) throw new HermesException("설정/서버 목록에 없는 모델입니다."); activeModel = model; } operation.Dispose(); operation = new(); taskId = id; turnId = "";
+    public void BeginTask(string id, string? model = null, bool textOnly = false) { if (model != null) { if (!availableModels.Contains(model)) throw new HermesException("설정/서버 목록에 없는 모델입니다."); activeModel = model; } operation.Dispose(); operation = new(); taskId = id; turnId = "";
         if (tasks.TryRemove(id, out var previous)) { previous.Operation.Cancel(); previous.Operation.Dispose(); }
-        tasks[id] = new(activeModel); }
+        tasks[id] = new(activeModel, textOnly); }
     public void SetTurn(string id) => turnId = id;
     public void CancelCurrent() => operation.Cancel();
     private HttpRequestMessage Request(HttpMethod method, Uri uri)
@@ -138,6 +139,10 @@ public sealed class CompanyBridge : IAsyncDisposable
         {
             if (incoming.Headers.ContainsKey("Content-Encoding")) throw new HermesException("Compressed request body not supported by the local adapter");
             var body = JsonNode.Parse(incoming.Body)?.AsObject() ?? throw new HermesException("Invalid request JSON"); body["model"] = context?.Model ?? activeModel; body["store"] = false;
+            if (context?.TextOnly == true)
+            {
+                body.Remove("tools"); body.Remove("tool_choice"); body.Remove("parallel_tool_calls");
+            }
             body = ToolHistoryRecovery.Prepare(body);
             var wantsStream = body["stream"]?.GetValue<bool>() == true;
             // The model connection owns the generation budget; the local engine's
