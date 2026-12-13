@@ -67,6 +67,8 @@ public partial class App : Application
             { window.Show(); window.Dispatcher.BeginInvoke(async () => { try { await GitBranchFilesWindow.RunUiChecks(window, data); await window.ShutdownController(); Shutdown(0); } catch (Exception ex) { File.WriteAllText(Path.Combine(data, "git-branch-files-ui-error.txt"), ex.ToString()); await window.ShutdownController(); Shutdown(1); } }); }
             else if (e.Args.Contains("--inline-chat-image-smoke"))
             { window.Show(); window.Dispatcher.BeginInvoke(async () => { try { window.RunInlineChatImageChecks(data); await window.ShutdownController(); Shutdown(0); } catch (Exception ex) { File.WriteAllText(Path.Combine(data, "inline-chat-image-error.txt"), ex.ToString()); await window.ShutdownController(); Shutdown(1); } }); }
+            else if (e.Args.Contains("--conversation-model-pin-smoke"))
+            { window.Show(); window.Dispatcher.BeginInvoke(async () => { try { window.RunConversationModelPinChecks(data); await window.ShutdownController(); Shutdown(0); } catch (Exception ex) { File.WriteAllText(Path.Combine(data, "conversation-model-pin-error.txt"), ex.ToString()); await window.ShutdownController(); Shutdown(1); } }); }
             else if (e.Args.Contains("--history-navigation-smoke"))
             { window.Show(); window.Dispatcher.BeginInvoke(async () => { try { await window.RunHistoryNavigationChecks(data); await window.ShutdownController(); Shutdown(0); } catch (Exception ex) { File.WriteAllText(Path.Combine(data, "history-navigation-error.txt"), ex.ToString()); await window.ShutdownController(); Shutdown(1); } }); }
             else if (e.Args.Contains("--conversation-title-smoke"))

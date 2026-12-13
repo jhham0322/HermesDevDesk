@@ -59,6 +59,7 @@ public partial class MainWindow
         ShowHermesToolMessagesMenu.IsChecked = desk.State.Desktop.ShowHermesToolMessages;
         ApplyChatTextSize();
         Effort.ItemsSource = new[] { "기본" }; Effort.SelectedIndex = 0;
+        Effort.SelectionChanged += ComposerEffort_Changed;
         InitializeBrowserPanel();
         InitializeComputerPanel();
         InitializeLearningPanel();
@@ -141,7 +142,7 @@ public partial class MainWindow
         ChangeSummary.Content = $"{changed}개 파일 변경됨 · 검토";
     }
     private void UpdateSendToolTip() => StartButton.ToolTip = PendingModelSwitchWhileRunning()
-        ? "실행 중인 요청이 끝난 뒤 모델을 바꿀 수 있습니다. 급하면 현재 요청을 중단하세요."
+        ? "다른 연결을 사용 중입니다. 현재 작업이 끝나면 이 채팅에서 전송할 수 있습니다."
         : CurrentTask?.Status == "실행 중" ? "실행 중 추가 지시 보내기" : "전송 · Enter";
     private void Model_Changed(object sender, SelectionChangedEventArgs e)
     {
@@ -149,14 +150,28 @@ public partial class MainWindow
         if (desk == null || StartButton == null) return;
         StartButton.IsEnabled = CanSubmit();
         UpdateSendToolTip();
-        if (!refreshing && !switchingDraft && !connectingCompany && CurrentTask is { } task && !DeskController.IsRunning(task) && Model.SelectedItem is string choice)
+        if (!refreshing && !switchingDraft && !selectingConversation && !connectingCompany && CurrentTask is { Archived: false } task && !DeskController.IsRunning(task) && Model.SelectedItem is string choice)
         {
             var connection = desk.FindRegisteredModelChoice(choice) ?? (desk.State.Provider.Mode == ConnectionMode.CompanyApi ? desk.FindModelChoice(choice) : null);
+            if (desk.IsChatGptPickerAction(choice)) return;
             var preferred = connection?.LocalLauncher != null ? connection.Id : null;
-            if (task.PreferredLocalConnectionId != preferred) { task.PreferredLocalConnectionId = preferred; desk.Save(); }
+            var pin = desk.GetConversationModelPin(choice);
+            if (task.ComposerModel != pin || task.PreferredLocalConnectionId != preferred)
+            {
+                task.ComposerModel = pin; task.ComposerEffort = null; task.PreferredLocalConnectionId = preferred;
+                desk.Save();
+            }
         }
     }
+    private void ComposerEffort_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (updatingComposerEffort || refreshing || switchingDraft || selectingConversation ||
+            CurrentTask is not { ComposerModel: not null, Archived: false } task || DeskController.IsRunning(task)) return;
+        task.ComposerEffort = Effort.SelectedIndex > 0 ? Effort.SelectedItem as string : null;
+        desk.Save();
+    }
     private string? effortModelChoice;
+    private bool updatingComposerEffort;
     private void UpdateEffortChoices()
     {
         if (desk == null || Effort == null) return;
@@ -164,10 +179,17 @@ public partial class MainWindow
         var model = desk.DeploymentForChoice(choice);
         var options = new List<string> { "기본" };
         if (desk.FindRegisteredModelChoice(choice) == null) { if (desk.State.Provider.IsChatGptPlanOAuth && desk.ModelEfforts.TryGetValue(model, out var supported)) options.AddRange(supported); else if (desk.OfficialPickerEfforts(choice) is { } official) options.AddRange(official); else if (desk.ModelEfforts.TryGetValue(model, out var active)) options.AddRange(active); }
-        var prior = effortModelChoice == choice ? Effort.SelectedItem as string : null;
+        var pin = CurrentTask?.ComposerModel;
+        var prior = pin != null && desk.ResolveConversationModelPin(pin) == choice ? CurrentTask?.ComposerEffort
+            : effortModelChoice == choice ? Effort.SelectedItem as string : null;
         effortModelChoice = choice;
-        if (!Effort.Items.Cast<string>().SequenceEqual(options)) Effort.ItemsSource = options;
-        Effort.SelectedItem = prior != null && options.Contains(prior) ? prior : options[0];
+        updatingComposerEffort = true;
+        try
+        {
+            if (!Effort.Items.Cast<string>().SequenceEqual(options)) Effort.ItemsSource = options;
+            Effort.SelectedItem = prior != null && options.Contains(prior) ? prior : options[0];
+        }
+        finally { updatingComposerEffort = false; }
         Effort.IsEnabled = options.Count > 1;
         Effort.ToolTip = Effort.IsEnabled ? "선택한 모델에서 지원하는 추론 수준" : "이 모델은 기본 추론 수준을 사용합니다.";
     }
@@ -202,7 +224,7 @@ public partial class MainWindow
             selectedModel = Model.Items.Contains(desk.RegisteredModelChoice(optedIn))
                 ? desk.RegisteredModelChoice(optedIn) : desk.ModelChoice(optedIn.Id, optedIn.Settings.Deployment);
         switchingDraft = true;
-        if (selectedModel != null && Model.Items.Contains(selectedModel)) Model.SelectedItem = selectedModel;
+        if (CurrentTask?.ComposerModel == null && selectedModel != null && Model.Items.Contains(selectedModel)) Model.SelectedItem = selectedModel;
         draftTaskId = id;
         Prompt.Text = id != null && desk.State.Desktop.Drafts.TryGetValue(id, out var text) ? text : "";
         switchingDraft = false;

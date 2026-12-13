@@ -111,7 +111,22 @@ public partial class MainWindow : Window
         RequirementMode.IsEnabled = CurrentTask?.Status is "실행 중" or "계속 실행 대기";
         if (!RequirementMode.IsEnabled) RequirementMode.SelectedIndex = 0;
         Writable.IsChecked = CurrentTask?.IsReview != true;
-        SwitchDraft(); RenderConversation(); RenderChatTabs(); ShowChatBrowser(); UpdateShellState();
+        SwitchDraft();
+        if (CurrentTask?.ComposerModel is { } pin)
+        {
+            var pinnedChoice = desk.ResolveConversationModelPin(pin);
+            var wasSwitching = switchingDraft;
+            switchingDraft = true;
+            try
+            {
+                Model.SelectedItem = pinnedChoice;
+                UpdateEffortChoices();
+            }
+            finally { switchingDraft = wasSwitching; }
+            if (pinnedChoice == null) Model.ToolTip = "이 채팅에 지정한 모델을 사용할 수 없습니다. 목록을 확인하거나 다른 모델을 직접 선택하세요.";
+        }
+        StartButton.IsEnabled = CanSubmit();
+        RenderConversation(); RenderChatTabs(); ShowChatBrowser(); UpdateShellState();
     }
     private void Writable_Click(object sender, RoutedEventArgs e)
     { if (CurrentTask is { } task) { Writable.IsChecked = true; task.WritablePreference = true; desk.Save(); } }
@@ -119,7 +134,7 @@ public partial class MainWindow : Window
     {
         var choice = Model.SelectedItem as string ?? "";
         if (!desk.State.Tasks.Any(DeskController.IsRunning)) return false;
-        if (desk.IsChatGptPickerAction(choice)) return true;
+        if (desk.IsChatGptPickerAction(choice) || desk.IsConversationProviderSwitch(choice)) return true;
         var registered = desk.FindRegisteredModelChoice(choice) ??
             (desk.State.Provider.Mode == ConnectionMode.CompanyApi ? desk.FindModelChoice(choice) : null);
         if (registered != null && desk.ActiveModelConnection?.Id != registered.Id) return true;
@@ -128,6 +143,7 @@ public partial class MainWindow : Window
     }
     private bool CanSubmit() => !closing && !connectingCompany && !PendingModelSwitchWhileRunning() &&
         (CurrentTask == null || !CurrentTask.Archived) &&
+        (CurrentTask?.ComposerModel is not { } pin || Model.SelectedItem is string selected && desk.ResolveConversationModelPin(pin) == selected) &&
         (CurrentTask == null || !DeskController.IsRunning(CurrentTask) || CurrentTask.Status is "실행 중" or "계속 실행 대기");
     private async Task Guard(Func<Task> action, string operation = "ui-action", bool showDialog = true)
     {

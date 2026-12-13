@@ -15,11 +15,14 @@ public sealed class ProjectEntry
     public bool ComputerEnabled { get; set; } = true;
     public override string ToString() => Name;
 }
+public sealed record ConversationModelPin(string Source, string SourceId, string Deployment);
 public sealed class WorkItem
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? PreferredLocalConnectionId { get; set; }
     public string? ModelConnectionId { get; set; }
+    public ConversationModelPin? ComposerModel { get; set; }
+    public string? ComposerEffort { get; set; }
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string ProjectId { get; set; } = "";
     public string Title { get; set; } = "새 작업";

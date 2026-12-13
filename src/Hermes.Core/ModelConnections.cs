@@ -107,6 +107,33 @@ public sealed partial class DeskController
             (c.QuotaExhaustedUntil == null || c.QuotaExhaustedUntil <= now) &&
             (c.Settings.Authentication == ProviderAuth.None || ConnectionKey(c).HasKey));
 
+    public ConversationModelPin? GetConversationModelPin(string choice)
+    {
+        var custom = FindRegisteredModelChoice(choice) ?? (PickerAccount == null ? FindModelChoice(choice) : null);
+        if (custom != null) return new("registered", custom.Id, custom.Settings.Deployment);
+        if (CachedOfficialChoice(choice) is { } official && PickerAccount is { } account)
+            return new("chatgpt", account, official.Slug);
+        return null;
+    }
+    public string? ResolveConversationModelPin(ConversationModelPin pin)
+    {
+        if (pin.Source == "registered" && State.ModelConnections.FirstOrDefault(c => c.Id == pin.SourceId && c.Settings.Deployment == pin.Deployment) is { } custom)
+            return PickerAccount == null && State.Provider.Mode == ConnectionMode.CompanyApi
+                ? ModelChoice(custom.Id, custom.Settings.Deployment) : RegisteredModelChoice(custom);
+        if (pin.Source == "chatgpt" && pin.SourceId == PickerAccount && OfficialPickerCount > 0)
+            return officialPicker.FirstOrDefault(p => p.Value.Slug == pin.Deployment).Key;
+        return null;
+    }
+    public bool IsConversationProviderSwitch(string choice)
+    {
+        var pin = GetConversationModelPin(choice);
+        return pin?.Source switch
+        {
+            "registered" => ActiveModelConnection?.Id != pin.SourceId,
+            "chatgpt" => !State.Provider.IsChatGptPlanOAuth || State.Provider.OAuthAccountId != pin.SourceId,
+            _ => false
+        };
+    }
     public bool SelectModelForNewRequest(string choice)
     {
         if (!State.Provider.IsChatGptPlanOAuth && CachedOfficialChoice(choice) is { } official && PickerAccount is { } account)
