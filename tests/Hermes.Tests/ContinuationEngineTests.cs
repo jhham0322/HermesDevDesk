@@ -29,7 +29,11 @@ internal static class ContinuationEngineTests
             try
             {
             using var document = JsonDocument.Parse(request.Body); var body = document.RootElement;
-            var names = body.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("function").Text("name")).ToArray();
+            if (n > 37) throw new IOException("Host continued after verified final completion");
+            // The host removes all tools only after every queued deliverable has real proof.
+            var names = n == 37 && !body.TryGetProperty("tools", out _) ? Array.Empty<string>() :
+                body.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("function").Text("name")).ToArray();
+            if (n == 37 && names.Length != 0) throw new IOException("Verified final response advertised additional tools");
             Trace("request-shape", new { phase = n, toolCount = names.Length });
             string Name(string suffix) => names.Single(t => t.EndsWith(suffix, StringComparison.Ordinal));
             var lastTool = body.GetProperty("messages").EnumerateArray().LastOrDefault(m => m.Text("role") == "tool"); var tool = lastTool.ValueKind == JsonValueKind.Object ? lastTool.Text("content") : "";
@@ -47,7 +51,6 @@ internal static class ContinuationEngineTests
             else if(n==34){name="hermes_task";args=new{action="start_item",itemId="verify"};}
             else if(n==35){name="hermes_command";args=new{purpose="Verify exact effect count without redoing writes",operationId="verify-once",command="$n=(Get-Content -LiteralPath '"+effects+"').Count; if($n -ne 25){throw ('Duplicate or missing effects: '+$n)}; Set-Content -LiteralPath '"+done+"' -Value QUEUE_VERIFIED; Write-Output QUEUE_VERIFIED"};}
             else if(n==36){name="hermes_task";args=new{action="verify_item",itemId="verify",evidenceId=Evidence(),verification="Verified exactly twenty five effects and the final artifact."};}
-            else if(n>37)throw new IOException("Host continued after verified final completion");
             object response = name == null
                 ? new { id="continuation-"+n, model="synthetic-continuation", choices=new[]{new{message=new{role="assistant",content=n==29?"Partial work finished. The remaining work can be resumed later.":"All artifacts have been delivered and verified."},finish_reason="stop"}} }
                 : new { id="continuation-"+n, model="synthetic-continuation", choices=new[]{new{message=new{role="assistant",tool_calls=new[]{new{id="call-"+n,type="function",function=new{name=Name(name),arguments=JsonSerializer.Serialize(args)}}}},finish_reason="tool_calls"}} };
@@ -144,7 +147,9 @@ internal static class ContinuationEngineTests
             await desk.ConnectAsync(exe,root);Pump();
             await Wait(desk,"완료",()=>Volatile.Read(ref completionReached)==1,sample);var p=desk.Processes.Single();var task=desk.State.Tasks.Single(t=>t.Id==taskId);
             if(p.Id!=processId||task.ThreadId!=threadId||task.Attachments.Count!=1||task.FileAttachments.Count!=1||p.Items.Count!=3||p.Items.Any(i=>i.State!="verified")||File.ReadAllLines(effects).Length!=25||!File.ReadAllText(extra).Contains("EXTRA_VERIFIED")||!File.ReadAllText(done).Contains("QUEUE_VERIFIED"))throw new IOException("Automatic restore lost requirements, replayed effects, or missed verification");
-            var report=new{passed=true,calls,uniqueEffects=25,replayedEffects=0,completedItems=p.Items.Count,operations=p.Operations.Count,toolCalls=p.ToolCalls,sameThread=true,automaticRestart=true,additionalRequirementPreserved=true,realCompanyRequests=0};
+            if (calls != 38 || phase != 37 || p.CommandDispatches != 27 || p.Operations.Count != 27 || p.Operations.Any(o => o.NeedsReview))
+                throw new IOException("Expected one text-only final response after exactly 27 known operations");
+            var report=new{passed=true,calls,finalTools=0,uniqueEffects=25,replayedEffects=0,completedItems=p.Items.Count,operations=p.Operations.Count,toolCalls=p.ToolCalls,sameThread=true,automaticRestart=true,additionalRequirementPreserved=true,realCompanyRequests=0};
             File.WriteAllLines(Path.Combine(root,"continuation-diagnostics.jsonl"),trace.ToArray());
             File.WriteAllText(Path.Combine(root,"continuation-engine.json"),JsonSerializer.Serialize(report,new JsonSerializerOptions{WriteIndented=true}));Console.WriteLine(JsonSerializer.Serialize(report));
         }

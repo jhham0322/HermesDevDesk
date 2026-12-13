@@ -70,10 +70,25 @@ internal static class LocalProjectGitTests
         check(a!=b && Directory.Exists(a) && Directory.Exists(b) && a==LocalProjectGit.EnsureProjectBackupFolder(original,outside), "same names get stable disjoint local backup folders");
         var bundle = await LocalProjectGit.BackupCommitHistory(original,a,second.Commit);
         var recover = Make("recover");
-        var cloned = await GitRunner.Run(recover,"clone","--no-checkout","--",bundle,Path.Combine(recover,"recovered"));
+        // Windows production backup already uses RunLocal (process-only long paths).
+        // Independently clone the actual bundle with the same path-length support.
+        var cloned = await GitRunner.Run(recover,"-c","core.longpaths=true","clone","--no-checkout","--",bundle,Path.Combine(recover,"recovered"));
         var repo = Path.Combine(recover,"recovered");
         check(cloned.Exit==0 && (await GitRunner.Run(repo,"show",second.Commit+":restore.txt")).Output=="second\n" &&
             !(await GitRunner.Run(repo,"ls-tree","-r","--name-only",second.Commit)).Output.Contains("uncommitted.txt"), "local bundle independently recovers committed content and excludes uncommitted files");
+        if (OperatingSystem.IsWindows())
+        {
+            var deep = Make("deep-" + new string('d',Math.Clamp(220 - Path.GetFullPath(directory).Length,28,220)));
+            var folder = LocalProjectGit.EnsureProjectBackupFolder(original,deep);
+            var longBundle = await LocalProjectGit.BackupCommitHistory(original,folder,second.Commit);
+            var same = await LocalProjectGit.BackupCommitHistory(original,folder,second.Commit);
+            var clone = Path.Combine(recover,"deep-recovery");
+            var restoredBundle = await GitRunner.Run(recover,"-c","core.longpaths=true","clone","--no-checkout","--",longBundle,clone);
+            check(longBundle.Length > 260 && same == longBundle && restoredBundle.Exit == 0 &&
+                  (await GitRunner.Run(clone,"show",second.Commit+":restore.txt")).Output == "second\n" &&
+                  !(await GitRunner.Run(clone,"ls-tree","-r","--name-only",second.Commit)).Output.Contains("uncommitted.txt"),
+                  $"Windows local bundle {longBundle.Length} chars: create, reverify, independent restore and uncommitted exclusion");
+        }
         rejected=false; try { LocalProjectGit.ValidateBackupRoot(original,[original]); } catch (IOException) {rejected=true;}
         check(rejected, "backup root overlapping source is rejected");
         File.WriteAllText(Path.Combine(b,".hermes-backup-owner"),new string('0',64));
