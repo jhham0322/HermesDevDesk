@@ -473,6 +473,8 @@ public partial class MainWindow : Window
         {
             // Attaching files creates only a local draft. Complete setup at first actual Send.
             await RegisterLocalProject(project.Root);
+            if (OfficeAddinMonitor.FixtureRoot != null && firstSendFixtureBackupDelay != null)
+                await firstSendFixtureBackupDelay(project);
             var backupStatus = await SyncLocalBackup(project);
             if (closing || CurrentProject != project || CurrentTask != task) return;
             if (backupStatus.Length > 0) Footer.Text = project.Name + backupStatus;

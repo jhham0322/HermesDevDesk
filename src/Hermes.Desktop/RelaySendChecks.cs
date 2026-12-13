@@ -69,12 +69,39 @@ public partial class MainWindow
         finally { readClipboard = originalClipboard; }
         if (ContinueUntilComplete.IsChecked != false) throw new IOException("Work mode is not opt-in");
         ContinueUntilComplete.IsChecked = true;
-        StartButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        var originalAttachmentDraft = CurrentTask ?? throw new IOException("Attachments did not create a synchronous local draft.");
+        var delayedSetup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var enteredSetup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (OfficeAddinMonitor.FixtureRoot == null) throw new IOException("This relay test must use an isolated profile.");
+        firstSendFixtureBackupDelay = async selected =>
+        {
+            if (selected != project) throw new IOException("Wrong project prepared for original attachments.");
+            enteredSetup.TrySetResult();
+            await delayedSetup.Task;
+        };
+        try
+        {
+            StartButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            await enteredSetup.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            StartButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            await Task.Delay(60);
+            if (generations != 0 || probes != 0 || models != 0 || CurrentTask != originalAttachmentDraft ||
+                pendingImages.Count != 1 || pendingFiles.Count != 2 || StartButton.IsEnabled)
+                throw new IOException("Delayed attachment Send lost/broadcast its draft or dispatched before setup.");
+        }
+        finally { firstSendFixtureBackupDelay = null; delayedSetup.TrySetResult(); }
         var until = DateTime.UtcNow.AddSeconds(60);
         while (DateTime.UtcNow < until && !desk.State.Tasks.Any(t => t.Status == "완료" && t.Transcript.Any(x => x.Text.Contains("OWNED_RELAY_SEND_OK"))))
             await Task.Delay(100);
         await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
         if (!workToolsOffered || !imageSent || !fileSent || !drmSkillSent || pendingImages.Count != 0 || pendingFiles.Count != 0 || generations != 1 || probes != 0 || models != 0 || unexpectedRoutes != 0 || !desk.State.Tasks.Any(t => t.Status == "완료") || !desk.Processes.Any(p => p.Items is [{ Id: "quick-answer", State: "verified" }])) throw new IOException("Relay send did not complete: " + desk.AccountStatus + " / " + Footer.Text + " / " + FooterErrorText.Text + $" route={generations}/{probes}/{models}/{unexpectedRoutes} flags={workToolsOffered}/{imageSent}/{fileSent}/{drmSkillSent} creating/sending={creatingProjectTask}/{sendingFromComposer}");
+        if (CurrentTask != originalAttachmentDraft || CurrentTask.ProjectId != project.Id || desk.State.Tasks.Count != 1 || generations != 1)
+            throw new IOException("Attachment-only Send selected or dispatched a duplicate task.");
+        File.WriteAllText(Path.Combine(data, "first-attachment-send-pass.json"), JsonSerializer.Serialize(new
+        {
+            waitedForSetup = true, sameDraft = true, correctWorkspace = true, oneLocalWireCall = generations == 1,
+            noDispatchDuringSetup = true, imageAndFileMarker = imageSent && fileSent, server = "synthetic loopback", paidCalls = 0
+        }));
         await ConnectSelectedEngineAsync();
         if (generations != 1 || probes != 0 || models != 0 || unexpectedRoutes != 0 || !desk.SubscriptionReady)
             throw new IOException("Engine connect triggered a provider request");
