@@ -20,7 +20,7 @@ public partial class MainWindow
         {
             windowSaveTimer.Stop();
             var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden };
-            foreach (var argument in new[] { "--window-state-report", "--data-dir", directory }) start.ArgumentList.Add(argument);
+            foreach (var argument in new[] { "--isolated-fixture", "--window-state-report", "--data-dir", directory }) start.ArgumentList.Add(argument);
             using var process = Process.Start(start) ?? throw new IOException("Window restart fixture failed to start");
             try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20)); }
             catch { if (!process.HasExited) process.Kill(true); throw; }

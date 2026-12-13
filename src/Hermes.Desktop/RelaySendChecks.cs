@@ -121,18 +121,83 @@ public partial class MainWindow
             ComposerExecutionOptions.IsVisible && ProviderHint.IsVisible && Prompt.Text == expectedDraft,
             "Expanded composer controls or draft failed to restore");
         Toggle();
-        StartButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        // Stop is already visible during admission. A local response can arrive
+        // before WPF has rendered turn/started. Observe the actual ordered states
+        // of this follow-up; a stale completed task must never satisfy the gate.
+        var previous = desk.Processes.Single();
+        string? observedTurn = null, observedProcess = null;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var trace = new List<object>();
+        bool started = false, running = false, finished = false, sampled = false;
+        string prior = "";
+        void Observe()
+        {
+            var state = CurrentTask?.Status ?? "";
+            int sent = Volatile.Read(ref generations);
+            bool controls = TaskStatus.IsVisible && Prompt.IsVisible && StartButton.IsVisible;
+            bool original = CurrentTask == originalAttachmentDraft;
+            var current = desk.State.Processes.LastOrDefault(p => p.TaskId == originalAttachmentDraft.Id);
+            bool fresh = current != null && current.Id != previous.Id;
+            bool released = guideRelease.Task.IsCompleted;
+            string? turn = CurrentTask?.TurnId;
+            bool received = observedTurn != null && current?.CompletedTurnIds.Contains(observedTurn) == true;
+            var key = $"{state}|{TaskStatus.Text}|{sent}|{controls}|{StopButton.IsVisible}|{original}|{fresh}|{released}|{turn}|{received}|{current?.State}";
+            if (key == prior) return;
+            prior = key;
+            trace.Add(new { elapsedMs = clock.ElapsedMilliseconds, state, label = TaskStatus.Text, sent,
+                controls, stop = StopButton.IsVisible, original, fresh, released, received });
+            if (!fresh || current == null || !original || !controls) return;
+            if (!started && !released && sent == 1 && state == "시작 중" && TaskStatus.Text == state && StopButton.IsVisible)
+            {
+                observedProcess = current.Id;
+                started = true;
+            }
+            if (!started || current.Id != observedProcess || sent != 2 || current.ThreadId == previous.ThreadId ||
+                current.ThreadId != originalAttachmentDraft.ThreadId) return;
+            if (!running && !released && current.Active && turn is { Length: > 0 } &&
+                state == "실행 중" && TaskStatus.Text.StartsWith("실행 중") && StopButton.IsVisible)
+            {
+                running = true;
+                observedTurn = turn;
+            }
+            finished |= running && released && received && turn == null && current.State == "완료" &&
+                state == "완료" && TaskStatus.Text == "작업 완료" && !StopButton.IsVisible;
+        }
+        desk.Changed += Observe;
         try
         {
-            var runningDeadline = DateTime.UtcNow.AddSeconds(12);
-            while (DateTime.UtcNow < runningDeadline && (generations < 2 || !StopButton.IsVisible)) await Task.Delay(50);
-            Check(generations == 2 && TaskStatus.IsVisible && TaskStatus.Text.StartsWith("실행 중") && StopButton.IsVisible && Prompt.IsVisible &&
-                StartButton.IsVisible, "Compact running status or actual send failed");
+            StartButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            try
+            {
+                var runningDeadline = DateTime.UtcNow.AddSeconds(12);
+                while (DateTime.UtcNow < runningDeadline)
+                {
+                    Observe();
+                    if (!sampled && Volatile.Read(ref generations) >= 2 && StopButton.IsVisible)
+                    {
+                        sampled = true;
+                        trace.Add(new { elapsedMs = clock.ElapsedMilliseconds, sample = "initial wire and stop", label = TaskStatus.Text });
+                    }
+                    if (running || generations > 2) break;
+                    await Task.Delay(50);
+                }
+            }
+            finally { guideRelease.TrySetResult(); }
+            until = DateTime.UtcNow.AddSeconds(30);
+            while (DateTime.UtcNow < until && !finished)
+            {
+                Observe();
+                if (finished || generations > 2) break;
+                await Task.Delay(50);
+            }
         }
-        finally { guideRelease.TrySetResult(); }
-        until = DateTime.UtcNow.AddSeconds(30);
-        while (DateTime.UtcNow < until && (generations < 2 || !desk.State.Tasks.Any(t => t.Status == "완료")))
-            await Task.Delay(50);
+        finally
+        {
+            desk.Changed -= Observe;
+            File.WriteAllText(Path.Combine(data, "relay-states.json"), JsonSerializer.Serialize(new { started, running, finished, trace }));
+        }
+        Check(started && running && finished && sampled && CurrentTask == originalAttachmentDraft && generations == 2,
+            "Compact starting, running, or completed status missing; inspect relay-states.json");
         if (!followupFileSent || generations != 2 || probes != 0 || StopButton.IsVisible || TaskStatus.Text != "작업 완료") throw new IOException("Follow-up did not receive same-chat attachment content");
         var candidate = desk.SaveModelConnection(new() { Endpoint = server.BaseUri.AbsoluteUri.TrimEnd('/') + "/v1",
             Deployment = localModel, Protocol = ProviderProtocol.GatewayChatCompletions, Authentication = ProviderAuth.None, UseAdvancedSettings = true }, null, alias: "QN 4 · 5080");
