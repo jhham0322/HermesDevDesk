@@ -99,7 +99,39 @@ internal static class DispatchFeedbackTests
         var finish = typeof(DeskController).GetMethod("FinishLoopTurn",BindingFlags.NonPublic|BindingFlags.Instance)!;
         finish.Invoke(desk,[task,JsonSerializer.SerializeToElement(new{id="turn",status="completed"})]);
         Check(task.Status=="완료" && !p.Active,"terminal turn ends without continuation");
-        Console.WriteLine(JsonSerializer.Serialize(new{elapsedMs=clock.ElapsedMilliseconds,passedMs=passed,proofMs=proof,postPassMs=clock.ElapsedMilliseconds-passed,
+        var postPass = clock.ElapsedMilliseconds - passed;
+        task.TurnId="lookup"; task.Status="실행 중";
+        var lookup = desk.BeginProcess(task,"Read the owned example",true);
+        await Call(new{action="plan",items=new[]{new{id="lookup",kind="answer",title="Read known file",acceptance="Report actual content"}}});
+        await Call(new{action="read_request",requestId="initial",offset="oops"},"request_offset");
+        await Call(new{action="typo"},"invalid_action");
+        await Call(new{command="SYNTHETIC_FIXTURE:read",purpose="owned read",cwd=false},"invalid_argument_type","hermes_command");
+        await Call(new{action="complete"},"verification_required");
+        Check(lookup.CommandDispatches==0,"malformed arguments and missing execution do not advance an answer");
+        await Command("read");
+        var request = await Call(new{action="complete"});
+        Check(request.Contains("answer_pending") && lookup.Items.Single().State=="running" && lookup.Decision==null &&
+            !WorkQueue.AllVerified(lookup),"an answer intent is not verification");
+        lookup.BlockKind="approval";
+        await Call(new{action="complete"},"verification_required");
+        lookup.BlockKind="";
+        task.Transcript.Add(new TranscriptEntry("에이전트","Read result delivered from local file",DateTime.UtcNow) { Stage="완료",TurnId="lookup" });
+        finish.Invoke(desk,[task,JsonSerializer.SerializeToElement(new{id="lookup",status="completed"})]);
+        Check(task.Status=="완료" && !lookup.Active && WorkQueue.AllVerified(lookup) && lookup.CommandDispatches==1,
+            "final text required and sufficient for answer after a single read");
+        task.TurnId="boundary"; task.Status="실행 중";
+        var invalid = desk.BeginProcess(task,"Confirm invalid input is blocked",true);
+        await Call(new{action="plan",items=new[]{new{id="guard",kind="answer",title="Check path",acceptance="Report blocker"}}});
+        await Call(new{command="SYNTHETIC_FIXTURE:read",purpose="test preflight",inputFiles=new[]{"../synthetic-not-probed.txt"}},
+            "project_boundary","hermes_command");
+        await Command("read","project_boundary");
+        await Call(new{action="verify_item",itemId="guard",verification="Claimed invalid proof"},"project_boundary");
+        task.Transcript.Add(new TranscriptEntry("에이전트","Path rejected, nothing ran.",DateTime.UtcNow) { Stage="완료",TurnId="boundary" });
+        finish.Invoke(desk,[task,JsonSerializer.SerializeToElement(new{id="boundary",status="completed"})]);
+        Check(invalid.CommandDispatches==0 && invalid.Operations.Count==0 && !invalid.Active && invalid.BlockKind=="project_boundary" &&
+            invalid.Items.Single().State!="verified" && !WorkQueue.AllVerified(invalid) && invalid.Decision==null &&
+            task.Status=="프로젝트 경로 확인 필요", "project boundary cannot be dropped, retried, or converted to successful evidence");
+        Console.WriteLine(JsonSerializer.Serialize(new{elapsedMs=clock.ElapsedMilliseconds,passedMs=passed,proofMs=proof,postPassMs=postPass,lookupDispatches=lookup.CommandDispatches,
             p.CommandDispatches,p.CommandCacheHits,p.StatusRequests,p.CompactStatusReplies,rejected,observed,nonzero=1}));
     }
 }

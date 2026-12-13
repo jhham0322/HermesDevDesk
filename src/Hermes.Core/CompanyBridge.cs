@@ -176,7 +176,19 @@ public sealed class CompanyBridge : IAsyncDisposable
                 else if (context.PlanOnly)
                 {
                     var planner = catalog.OfType<JsonObject>().SingleOrDefault(t => t["function"]?["name"]?.GetValue<string>() == "hermes_task");
-                    if (planner != null) outbound["tools"] = new JsonArray(planner.DeepClone());
+                    if (planner != null)
+                    {
+                        // Shape the planner copy only; never mutate the original tool catalog.
+                        var scoped = planner.DeepClone();
+                        if (scoped["function"]?["parameters"]?["properties"]?["action"] is JsonObject action &&
+                            action["enum"] is JsonArray choices)
+                        {
+                            var allowed = choices.OfType<JsonValue>().Where(v => v.TryGetValue<string>(out var name) &&
+                                name is "plan" or "blocked" or "read_request").Select(v => v.DeepClone()).ToArray();
+                            if (allowed.Any(v => v.GetValue<string>() == "plan")) action["enum"] = new JsonArray(allowed);
+                        }
+                        outbound["tools"] = new JsonArray(scoped);
+                    }
                 }
             }
             var payload = outbound.ToJsonString();

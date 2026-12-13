@@ -12,7 +12,9 @@ internal static class CommandDiagnostics
         try
         {
             var cwd=args.Text("cwd");
-            cwd=Safety.ProjectRoot(cwd.Length==0?projectRoot:Path.GetFullPath(cwd,projectRoot));
+            var working=Path.GetFullPath(cwd.Length==0?projectRoot:cwd,projectRoot);
+            if (!Safety.Within(projectRoot,working)) throw new ProjectBoundaryException("cwd");
+            cwd=Safety.ProjectRoot(working);
             using(var entries=Directory.EnumerateFileSystemEntries(cwd).GetEnumerator())entries.MoveNext();
             if(args.Property("inputFiles") is { } inputs)
             {
@@ -20,7 +22,9 @@ internal static class CommandDiagnostics
                 foreach(var value in inputs.EnumerateArray())
                 {
                     if(value.ValueKind!=JsonValueKind.String||string.IsNullOrWhiteSpace(value.GetString()))throw new HermesException("Each inputFiles entry must be a nonempty path.");
-                    Readable(Path.GetFullPath(value.GetString()!,cwd));
+                    var input=Path.GetFullPath(value.GetString()!,cwd);
+                    if (!Safety.Within(projectRoot,input)) throw new ProjectBoundaryException("inputFiles");
+                    Readable(input);
                 }
             }
             var tool=args.Text("buildTool");
@@ -35,8 +39,15 @@ internal static class CommandDiagnostics
             }
             return cwd;
         }
+        catch(ProjectBoundaryException) { throw; }
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {throw new HermesException("[COMMAND_PREFLIGHT] No command was executed. Correct declared cwd/inputFiles/buildTool before retrying. "+ExecutionMemory.Clean(ex.Message,1000));}
+    }
+    internal sealed class ProjectBoundaryException(string field) : HermesException(
+        $"[COMMAND_PREFLIGHT] No command was executed. {field} points outside the selected project. " +
+        "The request is paused, not verified. Explain the blocker and request a valid in-project path. Do not retry or omit the declared dependency.")
+    {
+        public string Field { get; } = field;
     }
     private static void Readable(string path)
     {

@@ -209,7 +209,16 @@ public sealed partial class DeskController
                 throw new DispatchRejection("status_offset", "offset", "correct_input", "offset은 0 이상의 정수입니다.");
             return QueueReply(p, task.TurnId, offset, compact: explicitOffset == null);
         }
-        if (action == "read_request") { var r = p.Requirements.SingleOrDefault(r => r.Id == args.Text("requestId")) ?? throw new HermesException("요구 ID를 확인하세요."); var offset = Math.Clamp(args.Property("offset")?.GetInt32() ?? 0, 0, r.Text.Length); return r.Text.Substring(offset, Math.Min(8000, r.Text.Length - offset)); }
+        if (action == "read_request")
+        {
+            var r = p.Requirements.SingleOrDefault(r => r.Id == args.Text("requestId")) ??
+                throw new DispatchRejection("unknown_requirement", "requestId", "use_saved_request_id", "요구 ID를 확인하세요.");
+            var offset = 0;
+            if (args.Property("offset") is { } page && (page.ValueKind != JsonValueKind.Number || !page.TryGetInt32(out offset) || offset < 0))
+                throw new DispatchRejection("request_offset", "offset", "correct_input", "offset은 0 이상의 정수입니다.");
+            offset = Math.Min(offset, r.Text.Length);
+            return r.Text.Substring(offset, Math.Min(8000, r.Text.Length - offset));
+        }
         if (action == "plan")
         {
             if (p.RequirePlan && WorkQueue.AllVerified(p))

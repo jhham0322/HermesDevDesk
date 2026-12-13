@@ -41,7 +41,7 @@ internal static class WorkHistoryCompactionTests
         AddTool("approval-keep","hermes_task","confirm","EXPLICIT APPROVAL NOT RECORDED");
         history.Add(Message("user","LATEST EXACT USER REQUEST DO NOT EXECUTE WHILE WAITING"));
         AddTool("status-current","hermes_task","status",verbose);
-        var request=new JsonObject { ["input"]=history,["model"]="fixture",["instructions"]="SYSTEM INSTRUCTIONS STAY EXACT",["tools"]=JsonNode.Parse("""[{"type":"function","name":"hermes_task","parameters":{}},{"type":"function","name":"hermes_command","parameters":{}}]""") };
+        var request=new JsonObject { ["input"]=history,["model"]="fixture",["instructions"]="SYSTEM INSTRUCTIONS STAY EXACT",["tools"]=JsonNode.Parse("""[{"type":"function","name":"hermes_task","parameters":{"properties":{"action":{"enum":["plan","status","start_item","verify_item","read_request","blocked"]}}}},{"type":"function","name":"hermes_command","parameters":{}}]""") };
         var before=request.ToJsonString();
         var reduced=WorkHistoryCompaction.DeduplicateReadOnlyHistory(request);
         var after=reduced.ToJsonString();
@@ -88,6 +88,9 @@ internal static class WorkHistoryCompactionTests
         var planner=JsonNode.Parse(await SendAs("planner",true,false,chatAdapter,planning:true))!;
         check(planner["tools"]!.AsArray().Count==1 && planner["tools"]![0]!["function"]!["name"]!.GetValue<string>()=="hermes_task",
             "unplanned structured chat exposes only the queue before execution");
+        check(planner["tools"]![0]!["function"]!["parameters"]!["properties"]!["action"]!["enum"]!.ToJsonString()=="[\"plan\",\"read_request\",\"blocked\"]" &&
+            JsonNode.Parse(translated)!["tools"]![0]!["function"]!["parameters"]!["properties"]!["action"]!["enum"]!.AsArray().Count==6,
+            "before plan, no stale polling or verify action offered; other turns retain catalog");
         var terminal=JsonNode.Parse(await SendAs("terminal",true,false,chatAdapter,true))!;
         var restored=JsonNode.Parse(await SendAs("terminal",true,false,chatAdapter))!;
         check(terminal["tools"]==null && terminal["messages"]!.ToJsonString()==JsonNode.Parse(translated)!["messages"]!.ToJsonString() &&

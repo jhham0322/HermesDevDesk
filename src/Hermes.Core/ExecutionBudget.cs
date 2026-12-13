@@ -70,6 +70,7 @@ public sealed partial class DeskController
     private void CheckManagedTool(WorkItem task)
     {
         if (ActiveProcess(task) is not { } process) return;
+        if (process.BlockKind == "project_boundary") throw new DispatchRejection("project_boundary", "cwd/inputFiles", "report_blocker_no_retry", process.Detail);
         if (process.BlockKind is "permission_denied" or "provider_limit_or_denial") throw new HermesException("거절·외부 제한 조건이 해결되기 전에는 자동 재시도하지 않습니다.");
         if (process.RequirePlan && process.Requirements.Any(r => r.Id == "initial" && !r.Planned)) throw new DispatchRejection("plan_required", "items", "hermes_task.plan", "도구 실행 전에 작업 계획을 저장하세요. For read-only lookup of unknown text use one kind=answer, read then deliver your final answer directly. Never guess expectedOutput.");
         var reason = process.Budget.Reason(process, false, DateTime.UtcNow);

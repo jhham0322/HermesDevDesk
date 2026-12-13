@@ -75,6 +75,25 @@ public sealed partial class DeskController
     {
         var process = ActiveProcess(task) ?? throw new HermesException("활성 완료 루프가 없습니다.");
         var action = args.Text("action");
+        if (process.BlockKind == "project_boundary") throw new DispatchRejection("project_boundary", "cwd/inputFiles", "report_blocker_no_retry", process.Detail);
+        if (action is not ("plan" or "start_item" or "verify_item" or "status" or "read_request" or "complete" or "blocked"))
+            throw new DispatchRejection("invalid_action", "action", process.NeedsPlan ? "plan" : "follow_next", "지원하는 작업 동작을 지정하세요.");
+        // The final answer is the deliverable, not a separately verifiable check. Convert
+        // a premature completion request into a request for actual text, never a receipt.
+        if ((action is "complete" or "verify_item") && turnId.Length > 0 && task.TurnId == turnId &&
+            process.RequirePlan && !process.NeedsPlan && !process.UserStopped && process.Decision == null &&
+            process.BlockKind.Length == 0 && !Approvals.Any(a => a.Params.Text("threadId") == task.ThreadId) &&
+            process.Requirements.All(r => r.Planned && !r.HasPendingAttachments) &&
+            process.Items.Where(i => !i.Terminal).ToArray() is [{ Kind: "answer", State: "running" } answer] &&
+            (args.Text("itemId") == answer.Id || action == "complete" && args.Property("itemId") == null) &&
+            !process.Operations.Any(o => o.NeedsReview) &&
+            process.Operations.LastOrDefault(o => o.ItemId == answer.Id) is { State: "completed", ResultReceived: true, ExitCode: 0 } &&
+            !task.Transcript.Any(e => e.Kind == "에이전트" && e.Stage == "완료" && e.TurnId == turnId && e.At >= answer.Started))
+        {
+            company?.SetFinalReplyOnly(task.Id, true);
+            return JsonSerializer.Serialize(new { state = "answer_pending", verified = false, itemId = answer.Id,
+                nextAction = "deliver_final_answer", hint = "The final answer has not been delivered. Report the observed result and any unresolved limitations now, without another tool call." });
+        }
         if (action is "plan" or "start_item" or "verify_item" or "status" or "read_request") return ManageWorkQueue(task, process, args);
         var verification = ExecutionMemory.Clean(args.Text("verification"), 4000);
         if (action is not ("complete" or "blocked") || verification.Length < 10) throw new DispatchRejection("verification_required", "verification", "correct_input", "완료 검증 결과 또는 외부 차단 원인을 10자 이상 입력하세요.");
@@ -112,6 +131,15 @@ public sealed partial class DeskController
         process.LastCompletedTurnId = turn.Text("id");
         process.DailyQuotaClaimedAt = null;
         if (process.UserStopped || process.State == "종료 중" || status == "interrupted") { EndProcess(task, "종료됨", "사용자 또는 엔진이 실행을 중단했습니다."); task.Status = "중단됨"; return; }
+        if (process.BlockKind == "project_boundary" && !process.Operations.Any(o => o.NeedsReview) && !Approvals.Any(a => a.Params.Text("threadId") == task.ThreadId))
+        {
+            process.Decision = null;
+            task.Transcript.Add(TranscriptPresentation.Host("입력 필요", process.Detail, turn.Text("id")));
+            EndProcess(task, "프로젝트 경로 확인 필요", process.Detail);
+            task.Status = "프로젝트 경로 확인 필요";
+            Save();
+            return;
+        }
         if (TryScheduleDailyQuotaResume(task, process, turn, DateTimeOffset.UtcNow)) return;
         var external = ExternalStopReason(turn);
         if (external.Length > 0) { process.BlockKind = "provider_limit_or_denial"; process.Checkpoint = WorkQueue.Summary(process); EndProcess(task, "외부 제한 확인 필요", external); task.Status = "외부 제한 확인 필요"; task.Transcript.Add(TranscriptPresentation.Host("입력 필요", external + "\n상태를 보존했습니다. 공급자 한도·인증·권한 문제가 해결된 뒤 명시적으로 재개하세요.")); Save(); return; }
