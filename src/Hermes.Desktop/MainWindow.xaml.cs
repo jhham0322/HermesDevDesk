@@ -142,7 +142,7 @@ public partial class MainWindow : Window
             choice.Length > 0 && task.Model != desk.DeploymentForChoice(choice);
     }
     private bool CanSubmit() => !closing && !connectingCompany && !creatingProjectTask && !sendingFromComposer && !PendingModelSwitchWhileRunning() &&
-        (CurrentTask == null || !CurrentTask.Archived) &&
+        (CurrentTask == null || (!CurrentTask.Archived && !DeskController.NeedsTerminalCheck(CurrentTask))) &&
         (CurrentTask?.ComposerModel is not { } pin || Model.SelectedItem is string selected && (desk.IsChatGptPickerAction(selected) || desk.ResolveConversationModelPin(pin) == selected)) &&
         (CurrentTask == null || !DeskController.IsRunning(CurrentTask) || CurrentTask.Status is "실행 중" or "계속 실행 대기");
     private async Task Guard(Func<Task> action, string operation = "ui-action", bool showDialog = true)
@@ -522,6 +522,19 @@ public partial class MainWindow : Window
             skillDrafts.GetValueOrDefault(owner.Id)?.RemoveAll(skills.Contains);
         }
     }
+    private async void Recheck_Click(object sender, RoutedEventArgs e) => await Guard(async () =>
+    {
+        if (CurrentTask is not { } task || !DeskController.NeedsTerminalCheck(task)) return;
+        RecheckButton.IsEnabled = false;
+        try
+        {
+            await desk.QueryTerminalAsync(task);
+            await System.Windows.Threading.Dispatcher.Yield();
+            if (CurrentTask == task && DeskController.NeedsTerminalCheck(task))
+                TaskStatus.ToolTip = "아직 종료가 확인되지 않았습니다. 기존 연결과 결과를 확인하세요. 재실행하지 않았습니다.";
+        }
+        finally { RecheckButton.IsEnabled = true; }
+    });
     private async void Stop_Click(object sender, RoutedEventArgs e) => await Guard(async () => { if (CurrentTask != null) await desk.StopAsync(CurrentTask); });
     private void RefreshFiles(bool clearPreview = true)
     {

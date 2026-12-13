@@ -158,6 +158,8 @@ public partial class MainWindow
         browserEnable.IsChecked = CurrentProject?.BrowserEnabled == true;
         computerEnable.IsChecked = CurrentProject?.ComputerEnabled == true;
         StopButton.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+        RecheckButton.Visibility = CurrentTask != null && DeskController.NeedsTerminalCheck(CurrentTask)
+            ? Visibility.Visible : Visibility.Collapsed;
 
         UpdateSendToolTip();
         var approvals = desk.Approvals.Count(a => a.Params.Text("threadId") == CurrentTask?.ThreadId);

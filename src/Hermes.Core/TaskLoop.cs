@@ -123,7 +123,7 @@ public sealed partial class DeskController
         process.Decision = action; process.DecisionTurnId = turnId; process.Detail = verification; process.Updated = DateTime.UtcNow; Save();
         return "호스트에 " + (action == "complete" ? "완료 검증 보고" : "외부 차단 사유") + "를 등록했습니다. 사용자에게 결과를 설명하세요.";
     }
-    private void FinishLoopTurn(WorkItem task, JsonElement turn)
+    private void FinishLoopTurn(WorkItem task, JsonElement turn, bool delayed = false)
     {
         if (ActiveProcess(task) is not { } process) return;
         var status = turn.Text("status");
@@ -138,6 +138,13 @@ public sealed partial class DeskController
             EndProcess(task, "프로젝트 경로 확인 필요", process.Detail);
             task.Status = "프로젝트 경로 확인 필요";
             Save();
+            return;
+        }
+        if (delayed && (status != "completed" || process.BlockKind.Length > 0))
+        {
+            EndProcess(task, "실행 결과 확인 필요", "늦게 도착한 결과에 실패나 차단 조건이 있습니다. 작업을 자동으로 재시도하지 않습니다.");
+            task.Status = "실행 결과 확인 필요";
+            SaveCheckpoint(process);
             return;
         }
         if (TryScheduleDailyQuotaResume(task, process, turn, DateTimeOffset.UtcNow)) return;
@@ -208,6 +215,13 @@ public sealed partial class DeskController
             if (process.RequirePlan) SaveCheckpoint(process);
             return;
             }
+        }
+        if (delayed)
+        {
+            EndProcess(task, "실행 결과 확인 필요", "실행은 끝났지만 계획의 완료 근거가 부족합니다. 자동 재실행하지 않습니다.");
+            task.Status = "실행 결과 확인 필요";
+            SaveCheckpoint(process);
+            return;
         }
         if (process.Items.Any(i => !i.Terminal) && WorkQueue.Next(process) == null && process.Requirements.All(r => r.Planned))
         { process.BlockKind = "dependency"; EndProcess(task, "의존관계 확인 필요", "취소·미완료 선행 항목 때문에 다음 항목을 실행할 수 없습니다. 요구 변경과 의존관계를 확인하세요."); task.Status = "의존관계 확인 필요"; Save(); return; }
@@ -292,7 +306,10 @@ public sealed partial class DeskController
             foreach (var requirement in queued) requirement.ClearAttachments();
             if (ActiveProcess(task) != process || process.State == "종료 중")
             {
-                await engine.RequestAsync("turn/interrupt", new { threadId = task.ThreadId, turnId = result.GetProperty("turn").Text("id") }); Save(); return;
+                var admitted = result.GetProperty("turn").Text("id");
+                if (process.UserStopped && !process.CompletedTurnIds.Contains(admitted))
+                    await InterruptStoppedTurnAsync(task, admitted);
+                Save(); return;
             }
             if (task.Status is "시작 중" or "실행 중") { task.TurnId = result.GetProperty("turn").Text("id"); company?.SetTurn(task.Id, task.TurnId); task.Status = "실행 중"; }
             Save();

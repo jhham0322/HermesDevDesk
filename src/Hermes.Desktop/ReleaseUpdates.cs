@@ -27,7 +27,7 @@ public partial class MainWindow
     private bool InstalledApp => string.Equals(Environment.ProcessPath, InstallExecutable, StringComparison.OrdinalIgnoreCase);
     private bool HasUpdateBusyWork => connectingCompany || commandSubmitting || terminal.Running || computerGate.CurrentCount == 0 ||
         browserRequests.Count != 0 || desk.State.Processes.Any(p => p.Active) ||
-        desk.State.Tasks.Any(DeskController.IsRunning) || desk.Approvals.Count != 0 ||
+        desk.State.Tasks.Any(t => DeskController.IsRunning(t) || DeskController.NeedsTerminalCheck(t)) || desk.Approvals.Count != 0 ||
         OwnedWindows.OfType<Window>().Any(window => window.IsVisible);
 
     private string updateStatus = "아직 확인하지 않았습니다.";

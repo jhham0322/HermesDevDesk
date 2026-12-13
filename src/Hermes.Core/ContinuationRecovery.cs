@@ -65,7 +65,7 @@ public sealed partial class DeskController
         var p = State.Processes.Single(x => x.Id == id);
         var task = State.Tasks.Single(t => t.Id == p.TaskId);
         if (p.ThreadId.Length > 0 && p.ThreadId != task.ThreadId) throw new HermesException("현재 대화가 다른 요청으로 바뀌었습니다. 이전 체크포인트를 새 요청의 실행 상태에 덮어쓰지 않습니다.");
-        if (!p.ContinuationEnabled || p.Active || p.State == "완료" || IsRunning(task)) throw new HermesException("재개할 미완료 체크포인트를 선택하세요.");
+        if (!p.ContinuationEnabled || p.Active || p.State == "완료" || IsRunning(task) || NeedsTerminalCheck(task)) throw new HermesException("재개할 미완료 체크포인트를 선택하세요.");
         if (p.Operations.Any(o => o.NeedsReview)) throw new OperationReviewRequiredException(p.Id, OperationReviewSummary(p));
         if ((p.UserStopped || p.BlockKind.Length > 0) && !userConfirmed) throw new HermesException("사용자 정지·외부 제한·승인 조건이 해결됐는지 확인한 뒤 명시적으로 재개하세요.");
         if (Engine == null || !SubscriptionReady || task.ThreadId == null || connectedFingerprint != State.Provider.Fingerprint || task.ProviderFingerprint != connectedFingerprint) throw new HermesException("같은 모델·공급자의 유효한 연결을 확인하세요.");

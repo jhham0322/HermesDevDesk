@@ -58,7 +58,7 @@ public partial class MainWindow
             "실행 중" or "시작 중" => dark ? Brushes.LightSkyBlue : Brushes.RoyalBlue,
             "완료" => dark ? Brushes.LightGreen : Brushes.SeaGreen,
             "실패" or "대화 길이 한도" or "연결 실패" or "승인 거절" => dark ? Brushes.Salmon : Brushes.Firebrick,
-            "승인 대기" or "계속 실행 대기" or "예산 검토 필요" => dark ? Brushes.Gold : Brushes.DarkGoldenrod,
+            "종료 확인 필요" or "완료 확인 필요" or "승인 대기" or "계속 실행 대기" or "예산 검토 필요" => dark ? Brushes.Gold : Brushes.DarkGoldenrod,
             _ => Brush("Muted")
         };
     }

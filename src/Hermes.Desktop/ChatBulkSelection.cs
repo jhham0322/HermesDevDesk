@@ -11,7 +11,7 @@ public partial class MainWindow
     private readonly List<(string Id, CheckBox Box)> chatSelectionRows = [];
     private bool synchronizingChatChecks;
 
-    private bool CanDeleteChat(WorkItem task) => !DeskController.IsRunning(task) &&
+    private bool CanDeleteChat(WorkItem task) => !DeskController.IsRunning(task) && !DeskController.NeedsTerminalCheck(task) &&
         (!browserLocks.TryGetValue(task.Id, out var gate) || gate.CurrentCount > 0);
 
     private IEnumerable<WorkItem> BulkChatCandidates() =>

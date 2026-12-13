@@ -117,7 +117,7 @@ public sealed partial class DeskController
             foreach (var p in State.Processes.Where(p => DailyQuotaRecovery.CanClaim(p, now)).ToList())
             {
                 var task = State.Tasks.SingleOrDefault(t => t.Id == p.TaskId);
-                if (task == null || task.Archived || IsRunning(task) || Approvals.Any(a => a.Params.Text("threadId") == task.ThreadId)) continue;
+                if (task == null || task.Archived || IsRunning(task) || NeedsTerminalCheck(task) || Approvals.Any(a => a.Params.Text("threadId") == task.ThreadId)) continue;
                 var rotates = task.ModelConnectionId != null && State.ModelConnections.Any(c => c.Id == task.ModelConnectionId);
                 var target = rotates ? FirstAvailableConnection(now) : null;
                 if (rotates)

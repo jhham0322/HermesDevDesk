@@ -32,12 +32,34 @@ if (args.Contains("--mcp-local-stdio"))
 
 if (args.Contains("app-server"))
 {
-    int fixtureCommands=0; string fixtureTurnInput="";
+    int fixtureCommands=0, terminalChecks=0, interrupts=0; string fixtureTurnInput="";
     while (Console.ReadLine() is { } line)
     {
         using var d = JsonDocument.Parse(line); var e = d.RootElement;
         if (!e.TryGetProperty("method", out var m)) { Console.WriteLine(JsonSerializer.Serialize(new { method = "fixture/answered", @params = new { } })); continue; }
         if (!e.TryGetProperty("id", out var id)) continue;
+        if (m.GetString()=="fixture/terminal-stats")
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new{id=id.Clone(),result=new{checks=terminalChecks,interrupts}}));continue;
+        }
+        if (m.GetString()=="turn/interrupt")
+        {
+            interrupts++;
+            if (e.GetProperty("params").Text("threadId")=="failed-stop")
+            {
+                Console.WriteLine(JsonSerializer.Serialize(new{id=id.Clone(),error=new{code=-32001,message="synthetic failed stop"}}));continue;
+            }
+        }
+        if (m.GetString()=="thread/turns/list")
+        {
+            var terminalQuery=e.GetProperty("params");var thread=terminalQuery.Text("threadId");
+            if(terminalQuery.GetProperty("limit").GetInt32()!=1 || terminalQuery.Text("itemsView")!="notLoaded" || terminalQuery.Text("sortDirection")!="desc")
+                throw new IOException("terminal check requested unnecessary work history");
+            terminalChecks++;
+            var status=thread switch{"ack"=>"interrupted","done" or "wrong" or "missing-proof"=>"completed",_=>"inProgress"};
+            var key=thread=="wrong"?"unrelated":"turn-"+thread;
+            Console.WriteLine(JsonSerializer.Serialize(new{id=id.Clone(),result=new{data=new[]{new{id=key,status}}}}));continue;
+        }
         if (m.GetString() == "command/exec")
         {
             fixtureCommands++;
@@ -103,6 +125,8 @@ if (args.Contains("--resume-only"))
     Console.WriteLine("RESUME: " + node["resumeVerified"]); File.WriteAllText(reportPath, node.ToJsonString(new JsonSerializerOptions { WriteIndented = true })); return;
 }
 var baseDir = Path.Combine(Environment.CurrentDirectory, "artifacts", "test-scratch", "Hermes-tests-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(baseDir);
+if (args.Contains("--terminal-engine")) { await CompanyEngineTests.Run(baseDir, args[Array.IndexOf(args, "--codex") + 1], Path.Combine(baseDir,"result.json"));return; }
+if (args.Contains("--terminal-checks")) { await TerminalChecks.Run(baseDir);return; }
 if (args.Contains("--project-source-text-only")) { await ProjectSourceTextTests.Run(Path.Combine(baseDir,"source-text"),(ok,label)=>{if(!ok)throw new IOException(label);Console.WriteLine("PASS: "+label);}); return; }
 if (args.Contains("--work-history-compaction-only")) { await WorkHistoryCompactionTests.Run(Path.Combine(baseDir,"work-history-compaction"),(ok,label)=>{if(!ok)throw new IOException(label);Console.WriteLine("PASS: "+label);}); return; }
 if (args.Contains("--context-limit-only")) { await ContextLimitTests.Run(Path.Combine(baseDir,"context-limit"),(ok,label)=>{if(!ok)throw new IOException(label);Console.WriteLine("PASS: "+label);}); return; }

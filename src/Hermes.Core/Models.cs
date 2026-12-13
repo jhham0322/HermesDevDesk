@@ -153,7 +153,26 @@ public sealed class StateStore
         foreach (var process in state.Processes.Where(p => p.BlockKind == "daily_token_quota" && p.DailyQuotaClaimedAt == null))
             process.DailyQuotaResumeAt = DailyQuotaRecovery.MigrateResetTime(process.DailyQuotaResumeAt);
         foreach (var entry in state.Usage.Where(e => e.Status == "started")) { entry.Status = "unknown-after-restart"; entry.Requests = null; entry.Note = "연결 종료 전 최종 usage를 받지 못함"; }
-        foreach (var task in state.Tasks.Where(t => t.Status is "실행 중" or "승인 대기" or "시작 중" or "중단 중" or "계속 실행 대기")) { task.Status = "연결 끊김 · 재개 가능"; task.TurnId = null; }
+        // A crash between the final message/interrupt request and its terminal
+        // acknowledgement must not turn into an automatic continuation.
+        foreach (var task in state.Tasks.Where(DeskController.IsRunning))
+        {
+            if (task.ThreadId is { Length: > 0 } && task.TurnId is { Length: > 0 } &&
+                (task.Status == "중단 중" || (task.Status == "실행 중" && task.Transcript.LastOrDefault() is
+                    { Kind: "에이전트", Stage: "완료" } last && last.TurnId == task.TurnId)))
+            {
+                task.Status = task.Status == "중단 중" ? "종료 확인 필요" : "완료 확인 필요";
+                if (state.Processes.LastOrDefault(p => p.TaskId == task.Id && p.Active) is { } prior)
+                {
+                    prior.State = task.Status;
+                    prior.Detail = "이전 실행의 종료를 확인하지 못했습니다. 작업 상태와 실행 기록을 확인하세요.";
+                    prior.UserStopped |= task.Status == "종료 확인 필요";
+                }
+                continue;
+            }
+            task.Status = "연결 끊김 · 재개 가능";
+            task.TurnId = null;
+        }
         foreach (var process in state.Processes.Where(p => p.Active)) { process.State = "앱 종료로 중단됨"; process.Detail = "앱이 다시 시작되었습니다. 작업을 확인한 뒤 다시 실행하세요."; }
         return state;
     }

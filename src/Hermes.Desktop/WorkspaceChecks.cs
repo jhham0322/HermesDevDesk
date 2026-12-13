@@ -65,6 +65,10 @@ public partial class MainWindow
         void VerifyStates()
         {
             VerifyState("대기", "입력 대기");
+            VerifyState("종료 확인 필요", "종료 확인 필요");
+            Check(RecheckButton.IsVisible && !StartButton.IsEnabled, "Missing stop receipt exposes status check, no replay");
+            VerifyState("완료 확인 필요", "완료 확인 필요");
+            Check(RecheckButton.IsVisible && !StartButton.IsEnabled, "Missing final receipt exposes status check, no replay");
             VerifyState("실행 중", "실행 중");
             var process = new TaskProcess { TaskId = view.Id, Items = [new QueuedWork { State = "pending" }] };
             desk.State.Processes.Add(process);

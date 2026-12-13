@@ -294,7 +294,18 @@ public sealed partial class DeskController : IAsyncDisposable
         {
             if (!ReferenceEquals(Engine, client)) return;
             ComputerStopRequested?.Invoke(null); SubscriptionReady = false; AccountStatus = "연결 끊김"; Approvals.Clear();
-            foreach (var t in State.Tasks.Where(IsRunning)) { EndProcess(t, "연결 끊김", "엔진 연결이 종료되었습니다."); t.Status = "연결 끊김 · 재개 가능"; t.TurnId = null; }
+            foreach (var t in State.Tasks.Where(IsRunning))
+            {
+                if (terminalWatches.ContainsKey(t.Id))
+                {
+                    CancelTerminalWatch(t);
+                    SetUnconfirmed(t, t.Status == "중단 중");
+                    continue;
+                }
+                EndProcess(t, "연결 끊김", "엔진 연결이 종료되었습니다.");
+                t.Status = "연결 끊김 · 재개 가능";
+                t.TurnId = null;
+            }
             Save();
         });
         try
@@ -427,7 +438,7 @@ public sealed partial class DeskController : IAsyncDisposable
     public async Task SetArchivedAsync(WorkItem task, bool archived, CancellationToken cancellation = default)
     {
         cancellation.ThrowIfCancellationRequested();
-        if (IsRunning(task) || State.Tasks.Any(IsRunning)) throw new HermesException("실행 중인 작업을 먼저 중단하세요.");
+        if (NeedsTerminalCheck(task) || IsRunning(task) || State.Tasks.Any(IsRunning)) throw new HermesException("실행 중인 작업을 먼저 중단하세요.");
         if (task.Archived == archived) return;
         if (!State.Tasks.Contains(task)) throw new HermesException("앱에 등록된 대화만 보관/복원합니다.");
         if (task.ThreadId != null)
@@ -501,6 +512,7 @@ public sealed partial class DeskController : IAsyncDisposable
     {
         CheckOAuthSession();
         var engine = Engine ?? throw new HermesException("엔진에 먼저 연결하세요.");
+        if (NeedsTerminalCheck(task)) throw new HermesException("종료 신호를 확인할 때까지 이 작업을 다시 실행하지 않습니다.");
         if (task.Archived) throw new HermesException("보관된 대화를 복원한 뒤 실행하세요.");
         if (HasPendingModel || !SubscriptionReady) throw new HermesException("선택한 인증/provider 설정을 완료하고 엔진에 연결하세요. 다른 공급자로 자동 전환하지 않습니다.");
         if (connectedFingerprint != State.Provider.Fingerprint) throw new HermesException("Provider 설정이 바뀌었습니다. 다시 연결하세요.");
@@ -616,7 +628,12 @@ public sealed partial class DeskController : IAsyncDisposable
             input.AddRange(selectedSkills.Select(s => (object)new { type = "skill", name = s.Name, path = ProjectSkills.Resolve(root, s.RelativePath) }));
             var turn = await engine.RequestAsync("turn/start", new { threadId = task.ThreadId, cwd = root, model = EngineModel(model), effort = string.IsNullOrEmpty(effort) ? null : effort, summary = "auto", approvalPolicy = approval, approvalsReviewer = "user", sandboxPolicy = policy, input });
             if (startingProcess != null && ActiveProcess(task) != startingProcess)
-            { await engine.RequestAsync("turn/interrupt", new { threadId = task.ThreadId, turnId = turn.GetProperty("turn").Text("id") }); task.Status = "중단됨"; Save(); return; }
+            {
+                var admitted = turn.GetProperty("turn").Text("id");
+                if (startingProcess.UserStopped && !startingProcess.CompletedTurnIds.Contains(admitted))
+                    await InterruptStoppedTurnAsync(task, admitted);
+                return;
+            }
             task.ThreadWritable = writable;
             RecordAttachments(task, attachments, selectedFiles, selectedSkills);
             if (startingProcess?.RequirePlan == true) startingProcess.Requirements[0].ClearAttachments();
@@ -635,19 +652,29 @@ public sealed partial class DeskController : IAsyncDisposable
         ComputerStopRequested?.Invoke(task);
         var active = ActiveProcess(task);
         if (active != null) active.UserStopped = true;
-        if (active == null && !IsRunning(task)) return;
+        if (task.Status == "중단 중" || (active == null && !IsRunning(task))) return;
         if (active != null) { active.State = "종료 중"; active.Decision = null; }
         if (loopWaits.Remove(task.Id, out var wait)) { wait.Cancel(); wait.Dispose(); }
         if (task.Status == "계속 실행 대기") { EndProcess(task, "종료됨", "사용자가 다음 실행 전에 종료했습니다."); task.Status = "중단됨"; Save(); return; }
         if (Engine == null || task.ThreadId == null || task.TurnId == null || !IsRunning(task))
         { EndProcess(task, "종료됨", "사용자가 종료했습니다."); task.Status = "중단됨"; Save(); return; }
         var stopEngine = Engine; var stopThread = task.ThreadId; var stopTurn = task.TurnId;
-        task.Status = "중단 중"; Save();
+        task.Status = "중단 중";
+        WatchTerminal(task, stop: true);
+        Save();
         company?.CancelTask(task.Id);
-        await StopLearnedCommand(task);
-        await stopEngine.RequestAsync("turn/interrupt", new { threadId = stopThread, turnId = stopTurn });
-        company?.CancelTask(task.Id);
-        // Keep status until official turn/completed confirms interruption.
+        // Do not let a stalled command/exec/terminate writer block the UI or
+        // cancel a new turn if the old interrupt acknowledgement arrives late.
+        try { await StopLearnedCommand(task).WaitAsync(TimeSpan.FromSeconds(2)); }
+        catch (Exception e) { AppLog.Write(e, "stop-command"); }
+        if (disposed || stopEngine != Engine || task.ThreadId != stopThread ||
+            task.TurnId != stopTurn || task.Status != "중단 중") return;
+        try
+        {
+            await stopEngine.RequestAsync("turn/interrupt", new { threadId = stopThread, turnId = stopTurn }, 4)
+                .WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        catch (Exception e) { AppLog.Write(e, "stop-interrupt"); }
     }
     private static void AddImageInput(List<object> input, string root, IEnumerable<ProjectImage> images)
     {
@@ -726,6 +753,7 @@ public sealed partial class DeskController : IAsyncDisposable
         switch (e.Method)
         {
             case "item/started":
+                if (task.Status == "실행 중" && p.Text("turnId") == task.TurnId) CancelTerminalWatch(task);
                 var started = p.GetProperty("item");
                 ObserveOperation(task, started, false);
                 if (started.Text("type") == "mcpToolCall" && ActiveProcess(task) is { } observedProcess) observedProcess.ToolCalls++;
@@ -739,6 +767,7 @@ public sealed partial class DeskController : IAsyncDisposable
                 break;
             case "turn/started":
                 var startingTurn = p.GetProperty("turn").Text("id");
+                if (NeedsTerminalCheck(task) || (task.Status == "중단 중" && task.TurnId == startingTurn)) return;
                 if (task.Status is "중단됨" or "중단 중" || ActiveProcess(task)?.State == "종료 중")
                 { if (Engine != null) _ = InterruptStoppedTurnAsync(task, startingTurn); break; }
                 task.TurnId = startingTurn; company?.SetTurn(task.Id, task.TurnId); task.Status = "실행 중"; break;
@@ -748,8 +777,22 @@ public sealed partial class DeskController : IAsyncDisposable
             case "turn/completed":
                 var finishedId = p.GetProperty("turn").Text("id");
                 if ((task.TurnId != null && task.TurnId != finishedId) || State.Processes.Any(r => r.TaskId == task.Id && (r.ThreadId.Length == 0 || r.ThreadId == task.ThreadId) && (r.LastCompletedTurnId == finishedId || r.CompletedTurnIds.Contains(finishedId)))) break;
+                var delayed = NeedsTerminalCheck(task);
+                if (delayed && (string.IsNullOrEmpty(finishedId) || finishedId != task.TurnId ||
+                    p.GetProperty("turn").Text("status") is not ("completed" or "interrupted" or "failed"))) return;
+                CancelTerminalWatch(task);
+                var cancelled = task.Status is "중단 중" or StopUnknown;
+                if (delayed && State.Processes.LastOrDefault(r => r.TaskId == task.Id && r.ThreadId == task.ThreadId) is { } previous &&
+                    previous.State == task.Status)
+                    previous.State = cancelled ? "종료 중" : "실행 중";
                 var stoppedProcess = State.Processes.LastOrDefault(r => r.TaskId == task.Id && r.ThreadId == task.ThreadId && r.UserStopped);
-                if (stoppedProcess != null && ActiveProcess(task) == null) { stoppedProcess.CompletedTurnIds.Add(finishedId); task.Status = "중단됨"; break; }
+                if (stoppedProcess != null && ActiveProcess(task) == null)
+                {
+                    stoppedProcess.CompletedTurnIds.Add(finishedId);
+                    task.TurnId = null; task.Status = "중단됨";
+                    Approvals.RemoveAll(a => a.Params.Text("threadId") == task.ThreadId);
+                    break;
+                }
                 ComputerStopRequested?.Invoke(task);
                 var turn = p.GetProperty("turn"); task.Status = turn.Text("status") switch { "completed" => "완료", "interrupted" => "중단됨", _ => "실패" };
                 if (turn.Property("error") is { ValueKind: JsonValueKind.Object } outputError &&
@@ -770,8 +813,9 @@ public sealed partial class DeskController : IAsyncDisposable
                     var proof = Memory.Record(MemoryScope(task), task.Id, "turn-error/" + turn.Text("id"), MemoryPurpose(task), "provider", task.Model, false, message);
                     task.Transcript.Add(new("오류", message + Memory.RecoveryContext(MemoryScope(task), task.Id, proof), DateTime.UtcNow));
                 }
-                task.TurnId = null; if (ActiveProcess(task)?.BlockKind != "approval") Approvals.RemoveAll(a => a.Params.Text("threadId") == task.ThreadId);
-                FinishLoopTurn(task, turn);
+                task.TurnId = null; if (cancelled || ActiveProcess(task)?.BlockKind != "approval") Approvals.RemoveAll(a => a.Params.Text("threadId") == task.ThreadId);
+                FinishLoopTurn(task, turn, delayed);
+                if (cancelled) task.Status = "중단됨";
                 if (task.Status == "완료") RememberWorkflow(task, turn);
                 break;
             case "item/reasoning/summaryTextDelta":
@@ -790,7 +834,12 @@ public sealed partial class DeskController : IAsyncDisposable
                 if (item.Text("type") is "enteredReviewMode" or "exitedReviewMode") task.Transcript.Add(new("AI 검토", Safety.Redact(item.GetRawText()), DateTime.UtcNow));
                 if (item.Text("type") == "commandExecution") task.Transcript.Add(new TranscriptEntry("명령 결과", Safety.Redact($"{item.Text("command")}\n{item.Text("aggregatedOutput")}\nexit: {item.Property("exitCode")}"), DateTime.UtcNow, item.Text("id")) { Origin = "도구: commandExecution", Stage = item.Property("exitCode") is { ValueKind: JsonValueKind.Number } code && code.GetInt32() == 0 ? "완료" : "에러원인" });
                 if (item.Text("type") == "agentMessage")
-                    ChatMessages.Complete(task, item.Text("id"), item.Text("text"), item.Text("phase") == "final_answer");
+                {
+                    var final = item.Text("phase") == "final_answer";
+                    ChatMessages.Complete(task, item.Text("id"), item.Text("text"), final);
+                    if (final && !string.IsNullOrWhiteSpace(item.Text("text")) && p.Text("turnId") == task.TurnId)
+                        WatchTerminal(task, stop: false);
+                }
                 if (item.Text("type") == "fileChange" && item.Property("changes") is { ValueKind: JsonValueKind.Array } fileChanges)
                 {
                     foreach (var change in fileChanges.EnumerateArray())
@@ -851,7 +900,8 @@ public sealed partial class DeskController : IAsyncDisposable
     private void Receive(ServerRequest request)
     {
         var task = ResolveThreadOwner(request.Params.Text("threadId"));
-        if (task == null) { _ = Engine!.RejectUnsupportedAsync(request); return; }
+        if (task == null || task.Status == "중단 중" || NeedsTerminalCheck(task))
+        { _ = Engine!.RejectUnsupportedAsync(request); return; }
         if (request.Method == "item/tool/call" && request.Params.Text("tool") is "hermes_command" or "hermes_memory" or "hermes_task" && task.ThreadLearningVersion >= 1 && task.Status == "실행 중" && request.Params.Text("turnId") == task.TurnId)
         { _ = AnswerLearningAsync(task, request); return; }
         if (request.Method == "item/tool/call" && request.Params.Text("tool") == "hermes_computer" && task.ThreadComputerEnabled == true && ComputerTool != null && task.Status == "실행 중" && request.Params.Text("turnId") == task.TurnId)
@@ -924,6 +974,7 @@ public sealed partial class DeskController : IAsyncDisposable
     {
         if (!Approvals.Contains(request)) throw new HermesException("만료된 승인 요청입니다.");
         var task = State.Tasks.Single(t => t.ThreadId == request.Params.Text("threadId"));
+        if (NeedsTerminalCheck(task) || task.Status == "중단 중") throw new HermesException("중단하거나 종료 확인 중인 요청은 승인하지 않습니다.");
         if (accept && ApprovalPolicy.BlockReason(request, Project(task).Root, task.TurnId, task.Writable, allowEscalation) is { } reason) throw new HermesException(reason);
         if (accept && request.Method == "item/fileChange/requestApproval")
         {
@@ -938,14 +989,22 @@ public sealed partial class DeskController : IAsyncDisposable
         if (request.Method == "mcpServer/elicitation/request") await Engine!.RespondAsync(request, accept ? (object)new { action = "accept", content = new { allow = true } } : new { action = "decline" });
         else if (request.Method == "item/tool/requestUserInput") await Engine!.RespondAsync(request, new { answers = answers ?? new Dictionary<string, object>() });
         else await Engine!.RespondAsync(request, new { decision = accept ? "accept" : "decline" });
+        if (!Approvals.Contains(request) || NeedsTerminalCheck(task) || task.Status == "중단 중") return;
         if (ActiveProcess(task) is { } approvalProcess) { approvalProcess.BlockKind = accept ? "" : "permission_denied"; approvalProcess.State = "실행 중"; }
         Approvals.Remove(request); task.Status = "실행 중"; task.Transcript.Add(new("승인 결정", request.Method + " → " + (accept ? "일회성 승인" : "거절"), DateTime.UtcNow)); Save();
     }
     public async ValueTask DisposeAsync()
     {
         ComputerStopRequested?.Invoke(null);
+        foreach (var task in State.Tasks.Where(t => terminalWatches.ContainsKey(t.Id)).ToList())
+        {
+            CancelTerminalWatch(task);
+            SetUnconfirmed(task, task.Status == "중단 중");
+        }
         foreach (var task in State.Tasks.Where(t => ActiveProcess(t) != null)) EndProcess(task, "앱 종료로 중단됨", "앱 종료로 자동 실행이 중단되었습니다.");
-        disposed = true; Store.Save(State); await dailyQuotaTimer.DisposeAsync(); await persistenceTimer.DisposeAsync();
+        disposed = true;
+        foreach (var t in State.Tasks) CancelTerminalWatch(t);
+        Store.Save(State); await dailyQuotaTimer.DisposeAsync(); await persistenceTimer.DisposeAsync();
         if (dirty) { dirty = false; Store.Save(State); }
         if (Engine != null) await Engine.DisposeAsync(); if (company != null) await company.DisposeAsync(); ChatGptPlan.Dispose();
     }

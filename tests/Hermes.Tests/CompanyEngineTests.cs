@@ -23,9 +23,12 @@ internal static class CompanyEngineTests
             await LoopbackHttp.Reply(s, 200, "text/event-stream", ResponseWire.Sse(response), ct);
         });
         await using var desk = new DeskController(data, a => queue.Enqueue(a), true);
-        desk.Configure(new() { Endpoint = mock.BaseUri.AbsoluteUri, Deployment = "company-test-deployment" }, key);
+        desk.Configure(new() { Endpoint = mock.BaseUri.AbsoluteUri, Deployment = "company-test-deployment",
+            Protocol = ProviderProtocol.GatewayResponses, Authentication = ProviderAuth.ApiKeyHeader, UseAdvancedSettings = true }, key);
         desk.Diagnostic += text => Console.WriteLine("CUSTOM_ENGINE_DIAGNOSTIC: " + text);
-        var project = desk.Register(root); await desk.ConnectAsync(exe, root);
+        var project = desk.Register(root);
+        project.ComputerEnabled = project.BrowserEnabled = project.LocalMcpEnabled = false;
+        await desk.ConnectAsync(exe, root);
         void Pump() { while (queue.TryDequeue(out var a)) a(); }
         async Task Finish(WorkItem task, int seconds = 45)
         {
@@ -34,13 +37,36 @@ internal static class CompanyEngineTests
             Pump(); if (DeskController.IsRunning(task)) throw new Exception("Company engine test timeout");
         }
         var task = desk.NewTask(project, "Official custom provider local fixture");
+        async Task CheckMetadata(string phase)
+        {
+            var elapsed=System.Diagnostics.Stopwatch.StartNew();
+            var reading=desk.Engine!.RequestAsync("thread/turns/list",
+                new { threadId=task.ThreadId,limit=1,sortDirection="desc",itemsView="notLoaded" },12);
+            while(!reading.IsCompleted && elapsed.Elapsed.TotalSeconds<13){Pump();await Task.Delay(25);}
+            var snapshot=await reading.WaitAsync(TimeSpan.FromSeconds(1));
+            Console.WriteLine($"Metadata took {elapsed.ElapsedMilliseconds}ms");
+            var rows=snapshot.GetProperty("data");
+            if (rows.GetArrayLength()!=1 || rows[0].GetProperty("items").GetArrayLength()!=0 ||
+                (rows[0].Text("status")!=phase &&
+                    !(phase=="interrupted" && rows[0].Text("status")=="failed" && task.Status=="중단됨" &&
+                      desk.State.Usage[^1].Status=="cancelled")) || string.IsNullOrEmpty(rows[0].Text("id")))
+                throw new IOException($"metadata mismatch: expected {phase}, got {(rows.GetArrayLength() == 0 ? "no entry" : rows[0].Text("status"))}");
+            Console.WriteLine($"PASS official metadata {rows[0].Text("status")} (expected {phase} or verified transport cancellation): single turn, no content");
+        }
+        var timing=System.Diagnostics.Stopwatch.StartNew();
         await desk.StartAsync(task, "Reply COMPANY_ENGINE_OK. Do not call tools.", desk.Models.Single(), false); await Finish(task);
         var messageSeen = task.Transcript.Any(e => e.Text.Contains("COMPANY_ENGINE_OK"));
         if (!messageSeen || requests != 1 || desk.State.Usage.Count != 1 || desk.State.Usage[0].Tokens.Total != 120) throw new Exception("Official engine response or usage mismatch: " + task.Status + "; " + string.Join("\n", task.Transcript.Select(e => e.Text)));
         Console.WriteLine("PASS official Codex custom provider + local company mock + response/usage, no real company/model call");
+        Console.WriteLine($"Normal elapsed {timing.ElapsedMilliseconds}ms, status {task.Status}");
+        await CheckMetadata("completed");
         delay = true; await desk.StartAsync(task, "Reply after delay.", desk.Models.Single(), false); Pump();
         var until = DateTime.UtcNow.AddSeconds(10); while (requests < 2 && DateTime.UtcNow < until) { Pump(); await Task.Delay(50); }
+        await CheckMetadata("inProgress");
+        timing.Restart();
         await desk.StopAsync(task); await Finish(task, 15);
+        Console.WriteLine($"Cancel elapsed {timing.ElapsedMilliseconds}ms, status {task.Status}");
+        await CheckMetadata("interrupted");
         if (desk.State.Usage.Count != 2 || desk.State.Usage[^1].Status != "cancelled" || desk.State.Usage[^1].Tokens.Total != null) throw new Exception("Cancelled request recorded incorrectly");
         Console.WriteLine("PASS official turn interrupt cancels company HTTP request, unknown usage preserved");
         await using var terminal = new LocalCommandSession(Path.Combine(data, "terminal-home"));

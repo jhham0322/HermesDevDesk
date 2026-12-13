@@ -90,7 +90,7 @@ public sealed partial class DeskController
         if (!previous.PausedForBudget || previous.Active) throw new HermesException("예산으로 중지된 작업만 명시적으로 재개할 수 있습니다.");
         if (previous.Items.Count > 0 || previous.Requirements.Any(r => r.Id != "initial") || previous.Operations.Count > 0) { await ResumeSavedProcessAsync(id, true); return; }
         var task = State.Tasks.Single(t => t.Id == previous.TaskId);
-        if (IsRunning(task)) throw new HermesException("이미 실행 중입니다.");
+        if (IsRunning(task) || NeedsTerminalCheck(task)) throw new HermesException("실행 중이거나 종료 확인이 필요합니다.");
         // A new bounded stage preserves transcript, files and model/provider checks.
         if (Engine == null || !SubscriptionReady || task.ProviderFingerprint != connectedFingerprint || connectedFingerprint != State.Provider.Fingerprint || task.ThreadId == null) throw new HermesException("같은 모델 연결을 확인한 뒤 재개하세요.");
         company?.BeginTask(task.Id, task.Model, structuredWork: previous.RequirePlan);

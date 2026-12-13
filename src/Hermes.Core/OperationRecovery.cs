@@ -88,7 +88,7 @@ public sealed partial class DeskController
     public void RecoverKnownOperation(string processId, string key)
     {
         var process = State.Processes.Single(p => p.Id == processId); var task = State.Tasks.Single(t => t.Id == process.TaskId);
-        if (process.Active || IsRunning(task)) throw new HermesException("실행 중에는 기록을 확정하지 않습니다. 중지 상태에서 확인하세요.");
+        if (process.Active || IsRunning(task) || NeedsTerminalCheck(task)) throw new HermesException("실행 중에는 기록을 확정하지 않습니다. 중지 상태에서 확인하세요.");
         var receipt = process.Operations.Single(o => o.Key == key);
         if (!receipt.NeedsReview) throw new HermesException("이미 확정된 실행 기록입니다. 재실행하거나 덮어쓰지 않습니다.");
         var saved = VerifiedCommandResponse(process, receipt);
