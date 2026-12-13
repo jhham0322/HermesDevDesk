@@ -162,6 +162,8 @@ if (args.Contains("--anthropic-engine-smoke"))
 }
 if (args.Contains("--budget-resume-engine")) { await BudgetResumeEngineTests.Run(Path.Combine(baseDir, "budget-resume-engine"), args[Array.IndexOf(args, "--codex") + 1]); return; }
 
+if (args.Contains("--powershell-integrity-engine"))
+{ await PowerShellIntegrityChecks.RunEngine(Path.Combine(baseDir, "shell-engine"), args[Array.IndexOf(args, "--codex") + 1]); return; }
 if (args.Contains("--task-loop-engine"))
 { await TaskLoopEngineTests.Run(Path.Combine(baseDir, "task-loop-engine"), args[Array.IndexOf(args, "--codex") + 1]); return; }
 if (args.Contains("--computer-engine-smoke"))
@@ -220,6 +222,7 @@ await ChatGptPlanTests.Run(Path.Combine(baseDir, "chatgpt-plan"), Assert);
 await ReleaseUpdaterTests.Run(Path.Combine(baseDir, "release-updater"), Assert);
 await ProjectSourceTextTests.Run(Path.Combine(baseDir,"source-text"), Assert);
 await CommandDispatchTests.Run(Path.Combine(baseDir, "command-dispatch"), Assert);
+await PowerShellIntegrityChecks.Run(Path.Combine(baseDir, "shell-integrity"), Assert);
 var toolTask = new WorkItem();
 using (var started = JsonDocument.Parse("""{"id":"memory-1","tool":"hermes_memory"}"""))
     ToolProgress.Start(toolTask, started.RootElement);

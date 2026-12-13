@@ -107,6 +107,11 @@ public sealed partial class DeskController
         catch (HermesException ex) { throw new DispatchRejection("preflight", "cwd/inputFiles/buildTool", "check_declared_dependencies", ex.Message); }
         var projectRoot = Project(task).Root;
         var retryIdentity = CommandDiagnostics.RetryIdentity(command, root, projectRoot);
+        // Preserve literal spaces and punctuation; the generic failure fingerprint
+        // intentionally normalizes whitespace and is not used for this exact test.
+        if (task.LastPowerShellParseFailure is { } syntaxFailure &&
+            syntaxFailure.TurnId == turnId && syntaxFailure.ExactRequest == retryIdentity)
+            throw new DispatchRejection("powershell_syntax", "command", "correct_input_no_retry", syntaxFailure.Detail);
         var process = ActiveProcess(task);
         var previous = process?.PendingRecheck;
         var changedTest = previous?.CanRetest(projectRoot, root, retryIdentity) == true;
@@ -131,7 +136,7 @@ public sealed partial class DeskController
             JsonElement result;
             try
             {
-                result = await engine.RequestAsync("command/exec", new { command = new[] { "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", WindowsCommandText.Utf8Preamble + "$ErrorActionPreference='Stop';\n" + command + "\nif ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }" }, cwd = root, processId, streamStdoutStderr = false, streamStdin = false, tty = false, timeoutMs = timeout, sandboxPolicy = policy }, timeout / 1000 + 15, onDispatched: () =>
+                result = await engine.RequestAsync("command/exec", new { command = new[] { "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", WindowsCommandText.WorkShell(command) }, cwd = root, processId, streamStdoutStderr = false, streamStdin = false, tty = false, timeoutMs = timeout, sandboxPolicy = policy }, timeout / 1000 + 15, onDispatched: () =>
                 {
                     // command/exec was actually written. A lost reply remains unknown, never a success.
                     if (process != null) { process.ToolCalls++; process.CommandDispatches++; process.PendingRecheck = null; }
@@ -149,7 +154,12 @@ public sealed partial class DeskController
             var output = result.Text("stdout") + "\n" + result.Text("stderr");
             var succeeded = receipt?.ExitCode == 0 || (receipt == null && result.Property("exitCode")?.GetInt32() == 0);
             var evidence = Memory.Record(MemoryScope(task), task.Id, eventId, purpose, "command", command, succeeded, output, recheckIdentity);
-            var summary = $"evidenceId={evidence.Id}; exit={result.Property("exitCode")}\n" + CommandDiagnostics.Display(WindowsCommandText.MarkLoss(output), 20000);
+            var parserFailure = WindowsCommandText.ParserFailure(result.Text("stdout"), result.Text("stderr"), result.Property("exitCode")?.GetInt32());
+            if (parserFailure != null && task.TurnId == turnId)
+                task.LastPowerShellParseFailure = (turnId, retryIdentity, parserFailure);
+            var summary = $"evidenceId={evidence.Id}; exit={result.Property("exitCode")}\n" +
+                (parserFailure == null ? "" : parserFailure + "\n") +
+                CommandDiagnostics.Display(WindowsCommandText.MarkLoss(output), 20000);
             if (process != null && receipt is { ResultReceived: true, NeedsReview: false })
                 process.PendingRecheck = succeeded ? previous?.AfterWrite(projectRoot, root, beforeWrite, true) :
                     TestRecheck.Failed(command, retryIdentity, receipt.ExitCode, output);

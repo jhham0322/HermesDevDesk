@@ -29,6 +29,7 @@ public sealed class WorkItem
     public string Title { get; set; } = "새 작업";
     public string? ThreadId { get; set; }
     public string? TurnId { get; set; }
+    internal (string? TurnId, string ExactRequest, string Detail)? LastPowerShellParseFailure { get; set; }
     public string Status { get; set; } = "대기";
     public bool? LoopPreference { get; set; }
     public long ProcessEvidenceStart { get; set; }

@@ -21,7 +21,9 @@ public sealed class LocalCommandSession : IAsyncDisposable
             var policy = new { type = "dangerFullAccess" };
             // Buffered engine execution without an additional Hermes OS sandbox.
             var result = await client.RequestAsync("command/exec", new { command = new[] { "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", WindowsCommandText.Shell(command) }, cwd = root, streamStdoutStderr = false, streamStdin = false, tty = false, timeoutMs = 30000, sandboxPolicy = policy }, 40, onDispatched);
-            var output = Safety.Redact(WindowsCommandText.MarkLoss(result.Text("stdout") + result.Text("stderr")));
+            var stdout = result.Text("stdout"); var stderr = result.Text("stderr");
+            var syntax = WindowsCommandText.ParserFailure(stdout, stderr, result.Property("exitCode")?.GetInt32());
+            var output = Safety.Redact((syntax == null ? "" : syntax + "\n") + WindowsCommandText.MarkLoss(stdout + stderr));
             if (output.Length > 200000) output = output[..200000] + "\n[display truncated]";
             var text = $"exit={result.Property("exitCode")?.ToString() ?? "unknown"}\n{output}";
             Output?.Invoke(text); return text;
