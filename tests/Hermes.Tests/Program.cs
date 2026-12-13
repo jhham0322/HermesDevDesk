@@ -9,6 +9,12 @@ if (args.Contains("--local-model-startup"))
 { await LocalModelStartupTests.Run(args[Array.IndexOf(args, "--root") + 1], args[Array.IndexOf(args, "--codex") + 1]); return; }
 if (args.Contains("--local-ai-catalog-only")) { await LocalAiTests.Run((ok, label) => { if (!ok) throw new InvalidOperationException(label); Console.WriteLine("PASS: " + label); }); return; }
 
+if (args.Contains("--offline-api-inspection"))
+{
+    var apiCount=0; OfflineApiInspectionTests.Run((ok, label) => { if (!ok) throw new IOException(label); apiCount++; Console.WriteLine("PASS " + label); });
+    Console.WriteLine($"Verified {apiCount} offline API cases; network and company inputs not used."); return;
+}
+
 if (args.Length == 2 && args[0] == "--local-project-git")
 {
     var checks = 0;
@@ -363,6 +369,7 @@ await AnthropicTests.Run(baseDir, Assert);
 await SimpleGatewayTests.Run(baseDir, Assert);
 await DesktopFeatureTests.Run(baseDir, Assert);
 await ChatGitTests.Run(Path.Combine(baseDir, "chat-git"), Assert);
+OfflineApiInspectionTests.Run(Assert);
 await LocalProjectGitTests.Run(Path.Combine(baseDir, "local-project-git"), Assert);
 await GitBranchFileTests.Run(Path.Combine(baseDir, "git-branch-files"), Assert);
 ComputerFeatureTests.Run(Assert);

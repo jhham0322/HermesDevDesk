@@ -65,6 +65,20 @@ public partial class App : Application
 #endif
             if (e.Args.Contains("--compact-header-smoke") && OfficeAddinMonitor.FixtureRoot != null)
             { window.Show(); window.Dispatcher.BeginInvoke(async () => { try { await window.CheckCompactHeader(data); await window.ShutdownController(); Shutdown(0); } catch (Exception ex) { File.WriteAllText(Path.Combine(data, "compact-header-error.txt"), ex.ToString()); await window.ShutdownController(); Shutdown(1); } }); }
+            else if (e.Args.Contains("--offline-api-inspection-smoke") && OfficeAddinMonitor.FixtureRoot != null)
+            {
+                window.Show(); window.Dispatcher.BeginInvoke(async () =>
+                {
+                    try
+                    {
+                        var inspector = new OfflineApiInspectionWindow { Owner = window };
+                        inspector.Show();
+                        try { inspector.VerifyFixture(Path.Combine(data, "offline-api-wpf-pass.txt")); } finally { inspector.Close(); }
+                        await window.ShutdownController(); Shutdown(0);
+                    }
+                    catch (Exception ex) { File.WriteAllText(Path.Combine(data, "offline-api-wpf-error.txt"), ex.GetType().Name + ": " + ex.Message); await window.ShutdownController(); Shutdown(1); }
+                });
+            }
             else if (e.Args.Contains("--ui-response-benchmark"))
             { window.Show(); window.Dispatcher.BeginInvoke(async () => { try { await window.RunUiResponseBenchmark(data); await window.ShutdownController(); Shutdown(0); } catch(Exception ex) { File.WriteAllText(Path.Combine(data,"ui-response-error.txt"),ex.ToString()); await window.ShutdownController(); Shutdown(1); } }); }
             else if (e.Args.Contains("--chatgpt-plan-ui-smoke"))
