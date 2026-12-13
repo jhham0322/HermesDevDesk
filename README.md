@@ -1,6 +1,8 @@
 # Hermes DevDesk 0.8.86
 
-## [⬇ 최신 Windows 설치본 다운로드 · v0.8.87 (64비트)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.87/HermesDevDesk-0.8.87-win-x64-Setup.exe)
+## [⬇ 최신 Windows 설치본 다운로드 · v0.8.88 (64비트)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.88/HermesDevDesk-0.8.88-win-x64-Setup.exe)
+
+**0.8.88 등록 모델 전송 수정:** 하이픈이 있는 등록 모델 연결 ID를 정상 인식합니다. 기존 모델과 인증 정보는 보존합니다.
 
 **0.8.87 내 Dot 열기:** 데브데스크의 버튼이 기본 브라우저에서 공식 ChatGPT Dot을 엽니다. 채팅과 통화는 ChatGPT에서 진행됩니다.
 
