@@ -1,8 +1,8 @@
 # Hermes DevDesk
 
-**[⬇ Hermes DevDesk 최신 설치본 v0.8.89 다운로드 (Windows x64)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.89/HermesDevDesk-0.8.89-win-x64-Setup.exe)**
+**[⬇ Hermes DevDesk 최신 설치본 v0.8.90 다운로드 (Windows x64)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.90/HermesDevDesk-0.8.90-win-x64-Setup.exe)**
 
-**0.8.89 왼쪽 업데이트 버튼:** 새 버전이 있으면 설정 바로 위에 업데이트 버튼이 표시됩니다.
+**0.8.90:** 채팅별 모델·추론 수준 저장, 숨길 수 있는 작업 세부정보, 앱 안 이미지 미리보기와 확대를 추가했습니다.
 
 **0.8.88 등록 모델 전송 수정:** 하이픈이 있는 등록 모델 연결 ID를 정상 인식합니다. 기존 모델과 인증 정보는 보존합니다.
 
@@ -26,7 +26,7 @@ Hermes DevDesk는 Windows에서 프로젝트와 AI 작업 대화를 관리하는
 
 | 프로그램 | 최신 버전 | 다운로드 |
 | --- | --- | --- |
-| Hermes DevDesk | **0.8.89** | [Windows x64 설치 파일](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.89/HermesDevDesk-0.8.89-win-x64-Setup.exe) · [릴리스 정보](https://github.com/jhham0322/HermesDevDesk/releases/tag/v0.8.89) |
+| Hermes DevDesk | **0.8.90** | [Windows x64 설치 파일](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.90/HermesDevDesk-0.8.90-win-x64-Setup.exe) · [릴리스 정보](https://github.com/jhham0322/HermesDevDesk/releases/tag/v0.8.90) |
 | 푸셔 (Pusher) | **1.2.12** | [SelectiveGitPush-1.2.12-win-x64-Setup.exe](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/SelectiveGitPush-1.2.12-win-x64-Setup.exe) · [이전 1.2.10](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/SelectiveGitPush-1.2.10-win-x64-Setup.exe) · [이전 1.2.8](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/SelectiveGitPush-1.2.8-win-x64-Setup.exe) |
 | SSO 요청 비교기 | **1.0.0** | [Windows 설치 파일](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/downloads/SsoRequestCheck-1.0.0-Windows-Setup.exe) |
 | API 테스트 데스크 | **1.0.5** | [ApiTestDesk-1.0.5-win-x64-Setup.exe](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/downloads/ApiTestDesk-1.0.5-win-x64-Setup.exe) |

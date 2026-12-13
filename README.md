@@ -1,8 +1,8 @@
 # Hermes DevDesk 0.8.86
 
-## [⬇ 최신 Windows 설치본 다운로드 · v0.8.89 (64비트)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.89/HermesDevDesk-0.8.89-win-x64-Setup.exe)
+## [⬇ 최신 Windows 설치본 다운로드 · v0.8.90 (64비트)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.90/HermesDevDesk-0.8.90-win-x64-Setup.exe)
 
-**0.8.89 왼쪽 업데이트 버튼:** 새 버전이 있으면 설정 바로 위에 업데이트 버튼이 표시됩니다.
+**0.8.90:** 채팅별 모델·추론 수준 저장, 숨길 수 있는 작업 세부정보, 앱 안 이미지 미리보기와 확대를 추가했습니다.
 
 **0.8.88 등록 모델 전송 수정:** 하이픈이 있는 등록 모델 연결 ID를 정상 인식합니다. 기존 모델과 인증 정보는 보존합니다.
 
