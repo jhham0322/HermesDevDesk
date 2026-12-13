@@ -29,10 +29,10 @@ public partial class MainWindow
         task.Transcript.AddRange(records); desk.Save(); SelectTask(task);
         var visible = ConversationEntries();
         var summaries = visible.Where(e => e.Kind == "채팅 진단 요약").ToArray();
-        Check(summaries.Length==2 && summaries.Any(e => e.Text.Contains(ProviderErrors.ContextLimitStatus) && e.Text.Contains("3건")), "single actionable context notice counts 3 stored envelopes");
+        Check(summaries.Length==2 && summaries.Any(e => e.Text.Contains(ProviderErrors.ContextLimitAdvice) && e.Text.Contains("3건")), "single actionable context notice counts 3 stored envelopes");
         Check(summaries.Any(e => e.Text.Contains("15건")) && !visible.Any(e => e.Kind == "도구 오류"), "observational tools collapse to one row; dependency wait is not an error");
         Check(new[] {"approval","budget","answer","auth"}.All(id => visible.Any(e => e.ItemId==id)), "approval, budget, ordinary answer and genuine unrelated auth error visible");
-        var summaryIndex=renderedEntries.Single(pair=>pair.Value.Text.Contains(ProviderErrors.ContextLimitStatus)).Key;
+        var summaryIndex=renderedEntries.Single(pair=>pair.Value.Text.Contains(ProviderErrors.ContextLimitAdvice)).Key;
         var details = ((StackPanel)MessageStack.Children[summaryIndex]).Children.OfType<Button>().Single();
         details.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Check(ConversationEntries().Any(e => e.ItemId=="tool-1") && ConversationEntries().Count(e => e.Kind=="오류") == 4, "actual details button reveals exact saved errors");

@@ -47,9 +47,9 @@ internal static class ConversationDiagnostics
             if (key != Observations && key != Context && group.Count == 1) { result.Add(item); continue; }
             var text = key switch
             {
-                Context => ProviderErrors.ContextLimitStatus,
+                Context => ProviderErrors.ContextLimitAdvice,
                 Observations => "작업 도구의 진단 기록을 접었습니다.",
-                _ => Safety.Redact(key["error:".Length..])
+                _ => Safety.Redact(key.Length <= 245 ? key["error:".Length..] : key["error:".Length..245] + "…")
             };
             result.Add(new("채팅 진단 요약", text + $" (기록 {group.Count}건)", item.At, "chat-diagnostics:" + i));
         }
