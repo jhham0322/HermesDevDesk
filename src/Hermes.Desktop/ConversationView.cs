@@ -102,6 +102,18 @@ public partial class MainWindow
                 (historyQuery.Length == 0 || e.Text.Contains(historyQuery, StringComparison.OrdinalIgnoreCase)
                 || e.Kind.Contains(historyQuery, StringComparison.OrdinalIgnoreCase)
                 || (e.Origin?.Contains(historyQuery, StringComparison.OrdinalIgnoreCase) ?? false))).ToList();
+        if (!desk.State.Desktop.ShowProgressSummaries)
+        {
+            // Unphased provider replies may be real answers. Hide only an intermediate message
+            // that is superseded by a known final answer in the same turn.
+            var answeredTurns = new HashSet<string>(StringComparer.Ordinal);
+            return entries.AsEnumerable().Reverse().Where(entry =>
+            {
+                if (entry.Kind == "에이전트" && entry.Stage == "완료" && entry.TurnId.Length != 0) answeredTurns.Add(entry.TurnId);
+                return IsConversationEntryVisible(entry) && !(entry.Kind == "에이전트" && entry.Stage == "중간보고"
+                    && entry.TurnId.Length != 0 && answeredTurns.Contains(entry.TurnId));
+            }).Reverse().ToList();
+        }
         return desk.State.Desktop.ShowProgressSummaries && desk.State.Desktop.ShowHermesToolMessages && !entries.Any(e => IsLegacyOutputLimitNotice(e) || TranscriptPresentation.IsInternalStageNotice(e))
             ? entries : entries.Where(IsConversationEntryVisible).ToList();
     }
@@ -221,13 +233,17 @@ public partial class MainWindow
     }
     private void ShowProgressSummaries_Click(object sender, RoutedEventArgs e)
     {
+        desk.State.Desktop.ConversationDetailsConfigured = true;
         desk.State.Desktop.ShowProgressSummaries = ShowProgressSummaries.IsChecked == true;
+        desk.State.Desktop.ShowHermesToolMessages = desk.State.Desktop.ShowProgressSummaries;
+        ShowHermesToolMessagesMenu.IsChecked = desk.State.Desktop.ShowHermesToolMessages;
         desk.Save();
-        historyEnd = readingEnd = null; renderedConversation = null; conversationStamp = "";
+        historyEnd = readingEnd = null; renderedConversation = null; renderedEntries.Clear(); conversationStamp = "";
         RenderConversation();
     }
     private void ShowHermesToolMessages_Click(object sender, RoutedEventArgs e)
     {
+        desk.State.Desktop.ConversationDetailsConfigured = true;
         desk.State.Desktop.ShowHermesToolMessages = ShowHermesToolMessagesMenu.IsChecked;
         // An explicit request to show tool calls also enables their parent progress category.
         if (ShowHermesToolMessagesMenu.IsChecked)
@@ -306,13 +322,13 @@ public partial class MainWindow
             var position = index++;
             if (renderedEntries.TryGetValue(position, out var previous) && ReferenceEquals(previous, entry) && position < MessageStack.Children.Count) continue;
             if (entry.Kind == "에이전트 스트림" && previous?.Kind == "에이전트 스트림" && position < MessageStack.Children.Count && MessageStack.Children[position] is Border { Child: StackPanel livePanel } && livePanel.Children[^1] is TextBox live)
-            { live.Text = entry.Text; ((TextBlock)livePanel.Children[0]).Text = TranscriptPresentation.Label(entry); renderedEntries[position] = entry; continue; }
+            { live.Text = entry.Text; if (livePanel.Children[0] is TextBlock liveLabel) liveLabel.Text = TranscriptPresentation.Label(entry); renderedEntries[position] = entry; continue; }
             UIElement view;
             var isError = ProgressMessages.IsErrorDetail(entry);
             if (!isError && entry.Kind is "사용자" or "에이전트" or "에이전트 스트림")
             {
                 UIElement content = entry.Kind == "에이전트 스트림" ? new TextBox { Text = entry.Text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = ChatFont(18), BorderThickness = new Thickness(0), Padding = new Thickness(0), Background = Brushes.Transparent } : Markdown(entry.Text);
-                var labeled = new StackPanel(); if (entry.Kind != "사용자") labeled.Children.Add(new TextBlock { Text = TranscriptPresentation.Label(entry), Foreground = Brush("Muted"), FontSize = ChatFont(12), Margin = new Thickness(0, 0, 0, 6) }); labeled.Children.Add(content);
+                var labeled = new StackPanel(); if (entry.Kind != "사용자" && desk.State.Desktop.ShowProgressSummaries) labeled.Children.Add(new TextBlock { Text = TranscriptPresentation.Label(entry), Foreground = Brush("Muted"), FontSize = ChatFont(12), Margin = new Thickness(0, 0, 0, 6) }); labeled.Children.Add(content);
                 var box = new Border { Child = labeled, Padding = new Thickness(entry.Kind == "사용자" ? 16 : 0), Margin = new Thickness(0, 10, 0, 22), CornerRadius = new CornerRadius(16), Background = entry.Kind == "사용자" ? Brush("Hover") : Brushes.Transparent, HorizontalAlignment = entry.Kind == "사용자" ? HorizontalAlignment.Right : HorizontalAlignment.Stretch, MaxWidth = entry.Kind == "사용자" ? 650 : double.PositiveInfinity };
                 view = box;
             }

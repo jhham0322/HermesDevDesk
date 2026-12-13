@@ -31,8 +31,12 @@ public partial class MainWindow
         var checks = new List<string>();
         void Check(bool condition, string label) { if (!condition) throw new IOException(label); checks.Add(label); }
         void Toggle(bool value) { ShowProgressSummaries.IsChecked = value; ShowProgressSummaries.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); }
-        Check(new DesktopPreferences().ShowProgressSummaries && JsonSerializer.Deserialize<AppState>("{}")!.Desktop.ShowProgressSummaries, "new and legacy state default to visible");
-        Check(ShowProgressSummaries.IsChecked == true, "actual checkbox starts enabled");
+        Check(!new DesktopPreferences().ShowProgressSummaries && !JsonSerializer.Deserialize<AppState>("{}")!.Desktop.ShowProgressSummaries, "new state defaults to clean");
+        Check(ShowProgressSummaries.IsChecked == false, "actual checkbox starts disabled");
+        var legacy = Path.Combine(data, "legacy"); Directory.CreateDirectory(legacy);
+        File.WriteAllText(Path.Combine(legacy, "state.json"), """{"Desktop":{"ShowProgressSummaries":true,"ShowHermesToolMessages":true}}""");
+        var migrated = new StateStore(legacy).Load().Desktop;
+        Check(!migrated.ShowProgressSummaries && !migrated.ShowHermesToolMessages, "legacy visible default migrates to clean without changing transcript");
         var root = Path.Combine(data, "owned-project"); Directory.CreateDirectory(root);
         var project = desk.Register(root); Projects.SelectedItem = project;
         var task = desk.NewTask(project, "Progress visibility fixture");
@@ -40,6 +44,8 @@ public partial class MainWindow
         ProgressMessages.Delta(task, "owned", "summary", "Public progress");
         task.Transcript.Add(new TranscriptEntry("에이전트", "ANSWER_REMAINS", DateTime.UtcNow));
         conversationStamp = ""; RenderConversation();
+        Check(MessageStack.Children.Count == 1, "summary starts hidden and answer renders");
+        Toggle(true);
         Check(MessageStack.Children.Count == 2, "existing summary and answer render when enabled");
         Toggle(false);
         Check(MessageStack.Children.Count == 1 && task.Transcript.Count == 2, "click hides summary without deleting transcript or answer");
@@ -70,6 +76,22 @@ public partial class MainWindow
         Toggle(true); desk.Save();
         Check(new StateStore(data).Load().Desktop.ShowProgressSummaries, "enabled choice also persists");
         CaptureProgressVisibility(data, "visible");
+        var mixed = desk.NewTask(project, "Clean view evidence");
+        Tasks.ItemsSource = new[] { task, newer, mixed }; Tasks.SelectedItem = mixed;
+        var now = DateTime.UtcNow;
+        mixed.Transcript.AddRange([
+            new("사용자", "USER_PROMPT", now), new("자동 계속", "ROUTINE", now),
+            new("명령 결과", "TOOL DETAIL", now) { Origin = "도구: hermes_command", Stage = "완료" },
+            new("승인 요청", "NEEDS_APPROVAL", now), new("오류", "RETAIN_ERROR", now),
+            new("에이전트", "INTERIM", now) { Stage = "중간보고", TurnId = "one" },
+            new("에이전트", "FINAL_ANSWER", now) { Stage = "완료", TurnId = "one" },
+            new("에이전트", "UNPHASED_LOCAL_ANSWER", now) { Stage = "중간보고", TurnId = "two" }]);
+        Toggle(false);
+        Check(ConversationEntries().Select(e => e.Text).SequenceEqual(new[] { "USER_PROMPT", "NEEDS_APPROVAL", "RETAIN_ERROR", "FINAL_ANSWER", "UNPHASED_LOCAL_ANSWER" }),
+            "clean view keeps real and unphased answers, errors, and approvals while hiding routine and superseded details");
+        Toggle(true);
+        Check(ConversationEntries().Count == 8 && mixed.Transcript.Count == 8, "one toggle restores all retained details");
+        Tasks.SelectedItem = newer;
         Toggle(false); CaptureProgressVisibility(data, "hidden");
         await Dispatcher.InvokeAsync(() => { }); UpdateLayout();
         File.WriteAllText(Path.Combine(data, "progress-visibility.json"), JsonSerializer.Serialize(new { checks, realModelCalls = 0, dataDeleted = false }, new JsonSerializerOptions { WriteIndented = true }));

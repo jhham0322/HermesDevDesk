@@ -87,7 +87,8 @@ public sealed class DesktopPreferences
 {
     public SavedWindowBounds? WindowBounds { get; set; }
     public bool WindowMaximized { get; set; }
-    public bool ShowProgressSummaries { get; set; } = true;
+    public bool ConversationDetailsConfigured { get; set; }
+    public bool ShowProgressSummaries { get; set; }
     public bool ShowHermesToolMessages { get; set; }
     public int ChatTextSize { get; set; } = 20;
     public ExecutionBudget ExecutionBudget { get; set; } = new();
@@ -134,6 +135,12 @@ public sealed class StateStore
             if (!File.Exists(path)) return new();
             using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             state = JsonSerializer.Deserialize<AppState>(input) ?? throw new HermesException("이력 파일 손상: 원본을 보존했습니다.");
+        }
+        // Earlier versions persisted a visible default; use the clean view until explicitly opted in.
+        if (!state.Desktop.ConversationDetailsConfigured)
+        {
+            state.Desktop.ShowProgressSummaries = false;
+            state.Desktop.ShowHermesToolMessages = false;
         }
         foreach (var model in state.ModelConnections)
             model.QuotaExhaustedUntil = DailyQuotaRecovery.MigrateResetTime(model.QuotaExhaustedUntil);

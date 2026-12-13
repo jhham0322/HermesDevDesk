@@ -13,7 +13,9 @@ public static class ProgressMessages
         if (IsAlwaysVisible(entry)) return false;
         return IsSummary(entry) || entry.Origin.StartsWith("도구:", StringComparison.Ordinal)
             || entry.ItemId?.StartsWith("tool-progress:", StringComparison.Ordinal) == true
-            || entry.Kind is "작업 진행" or "명령 결과" or "명령 출력" or "MCP 도구" or "도구 결과";
+            || entry.Kind is "작업 진행" or "명령 결과" or "명령 출력" or "MCP 도구" or "도구 결과"
+                or "실행 결과" or "자동 계속" or "계획" or "요청 문맥" or "파일 변경"
+                or "스킬 호출" or "브라우저" or "브라우저 결과" or "브라우저 소스" or "컴퓨터 제어" or "컴퓨터 결과";
     }
     public static bool IsHiddenWhenHermesToolsOff(TranscriptEntry entry)
     {
@@ -27,7 +29,8 @@ public static class ProgressMessages
 
     private static bool IsAlwaysVisible(TranscriptEntry entry) =>
         entry.Kind is "사용자" or "에이전트" or "에이전트 스트림" || IsErrorDetail(entry) ||
-        entry.Kind.StartsWith("승인", StringComparison.Ordinal) || entry.Stage == "입력 필요";
+        entry.Kind.StartsWith("승인", StringComparison.Ordinal) || entry.Stage is "입력 필요" or "승인 대기"
+        || entry.Kind is "요청 차단" or "반복 실행 차단";
 
     private static bool HasLegacyToolFailure(TranscriptEntry entry)
     {
