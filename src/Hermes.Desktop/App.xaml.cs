@@ -108,6 +108,15 @@ public partial class App : Application
                 window.Show();window.Dispatcher.BeginInvoke(async()=>
                 { try { var settings=new SettingsWindow(window.HttpTestController);settings.Show();await settings.RunHttpSettingsChecks(data);settings.Close();await window.ShutdownController();Shutdown(0); } catch(Exception ex) { File.WriteAllText(Path.Combine(data,"http-settings-error.txt"),ex.GetType().Name);await window.ShutdownController();Shutdown(1); } });
             }
+            else if (e.Args.Contains("--dot-entry-smoke"))
+            {
+                window.Show();
+                window.Dispatcher.BeginInvoke(async () =>
+                {
+                    try { window.RunDotEntryCheck(data); await window.ShutdownController(); Shutdown(0); }
+                    catch (Exception ex) { File.WriteAllText(Path.Combine(data, "dot-entry-error.txt"), ex.GetType().Name); await window.ShutdownController(); Shutdown(1); }
+                });
+            }
             else if (e.Args.Contains("--computer-panel-smoke"))
             {
                 window.Show(); window.Dispatcher.BeginInvoke(async () =>
