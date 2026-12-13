@@ -327,7 +327,7 @@ public partial class MainWindow
             var isError = ProgressMessages.IsErrorDetail(entry);
             if (!isError && entry.Kind is "사용자" or "에이전트" or "에이전트 스트림")
             {
-                UIElement content = entry.Kind == "에이전트 스트림" ? new TextBox { Text = entry.Text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = ChatFont(18), BorderThickness = new Thickness(0), Padding = new Thickness(0), Background = Brushes.Transparent } : Markdown(entry.Text);
+                UIElement content = entry.Kind == "에이전트 스트림" ? new TextBox { Text = entry.Text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = ChatFont(18), BorderThickness = new Thickness(0), Padding = new Thickness(0), Background = Brushes.Transparent } : Markdown(entry.Text, entry.Kind == "에이전트" && entry.Stage == "완료" ? CurrentProject?.Root : null);
                 var labeled = new StackPanel(); if (entry.Kind != "사용자" && desk.State.Desktop.ShowProgressSummaries) labeled.Children.Add(new TextBlock { Text = TranscriptPresentation.Label(entry), Foreground = Brush("Muted"), FontSize = ChatFont(12), Margin = new Thickness(0, 0, 0, 6) }); labeled.Children.Add(content);
                 var box = new Border { Child = labeled, Padding = new Thickness(entry.Kind == "사용자" ? 16 : 0), Margin = new Thickness(0, 10, 0, 22), CornerRadius = new CornerRadius(16), Background = entry.Kind == "사용자" ? Brush("Hover") : Brushes.Transparent, HorizontalAlignment = entry.Kind == "사용자" ? HorizontalAlignment.Right : HorizontalAlignment.Stretch, MaxWidth = entry.Kind == "사용자" ? 650 : double.PositiveInfinity };
                 view = box;
@@ -354,7 +354,7 @@ public partial class MainWindow
         while (MessageStack.Children.Count > end - offset) MessageStack.Children.RemoveAt(MessageStack.Children.Count - 1);
         QueueConversationFollow();
     }
-    private StackPanel Markdown(string text)
+    private StackPanel Markdown(string text, string? imageRoot = null)
     {
         var panel = new StackPanel(); var lines = text.Replace("\r\n", "\n").Split('\n'); var code = new List<string>(); string? language = null; var fenceLength = 3;
         void CodeBlock()
@@ -366,13 +366,15 @@ public partial class MainWindow
             body.Children.Add(new TextBox { Text = source, IsReadOnly = true, FontFamily = new FontFamily("Consolas"), FontSize = ChatFont(12), BorderThickness = new Thickness(0), Background = Brush("Code"), HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Padding = new Thickness(12) });
             panel.Children.Add(new Border { Child = body, Background = Brush("Code"), CornerRadius = new CornerRadius(10), Margin = new Thickness(0, 6, 0, 12) }); code.Clear();
         }
-        RichTextBox? prose = null;
+        RichTextBox? prose = null; var inlineImageCount = 0;
         foreach (var line in lines)
         {
             var trimmed = line.TrimStart(); var ticks = trimmed.TakeWhile(c => c == '`').Count();
             if (ticks >= 3 && language == null) { fenceLength = ticks; language = trimmed[ticks..].Trim(); prose = null; continue; }
             if (language != null && ticks >= fenceLength) { CodeBlock(); language = null; continue; }
             if (language != null) { code.Add(line); continue; }
+            if (imageRoot != null && inlineImageCount < 3 && InlineChatImages.FromLine(imageRoot, line) is { } preview)
+            { panel.Children.Add(preview); inlineImageCount++; prose = null; continue; }
             if (line.Length == 0) { if (prose != null) prose.Document.Blocks.Add(new Paragraph { Margin = new Thickness(0), FontSize = 4 }); continue; }
             var value = line; var size = 20.0; var bold = false;
             if (value.StartsWith("### ", StringComparison.Ordinal)) { value = value[4..]; size = 17; bold = true; }
