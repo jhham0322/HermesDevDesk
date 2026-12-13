@@ -94,9 +94,39 @@ public partial class MainWindow
     private string historyQuery = "";
     private bool userRequestsOnly;
 
+    // TranscriptEntry is immutable. Compare every reference, not just the count or
+    // tail: approvals, redaction, or finalization can replace an older row in place.
+    // Retain only the selected conversation's projection.
+    private TranscriptEntry[] projectionSource = [];
+    private List<TranscriptEntry>? projection;
+    private string? projectionTask;
+    private bool projectionToolMessages;
+
+    private bool TryReuseProjection(List<TranscriptEntry> entries)
+    {
+        if (projection == null || projectionTask != CurrentTask?.Id || projectionSource.Length != entries.Count)
+            return false;
+        for (int i = 0; i < entries.Count - 1; ++i)
+            if (!ReferenceEquals(entries[i], projectionSource[i])) return false;
+        if (entries.Count == 0 || ReferenceEquals(entries[^1], projectionSource[^1])) return true;
+        // Only a live answer can change without changing grouping, superseding
+        // an older answer or making an error/action visible elsewhere.
+        if (entries[^1].Kind != "에이전트 스트림" || projectionSource[^1].Kind != "에이전트 스트림" ||
+            projection.Count == 0 || !ReferenceEquals(projection[^1], projectionSource[^1])) return false;
+        projection[^1] = projectionSource[^1] = entries[^1];
+        return true;
+    }
+
     private List<TranscriptEntry> ConversationEntries()
     {
         var entries = CurrentTask?.Transcript ?? [];
+        if (projectionTask != CurrentTask?.Id || projectionToolMessages != desk.State.Desktop.ShowHermesToolMessages ||
+            desk.State.Desktop.ShowProgressSummaries ||
+            userRequestsOnly || historyQuery.Length != 0)
+        {
+            projection = null;
+            projectionSource = [];
+        }
         if (userRequestsOnly || historyQuery.Length != 0)
             return entries.Where(e => (!userRequestsOnly || e.Kind == "사용자") &&
                 (historyQuery.Length == 0 || e.Text.Contains(historyQuery, StringComparison.OrdinalIgnoreCase)
@@ -104,6 +134,7 @@ public partial class MainWindow
                 || (e.Origin?.Contains(historyQuery, StringComparison.OrdinalIgnoreCase) ?? false))).ToList();
         if (!desk.State.Desktop.ShowProgressSummaries)
         {
+            if (TryReuseProjection(entries)) return projection!;
             // Unphased provider replies may be real answers. Hide only an intermediate message
             // that is superseded by a known final answer in the same turn.
             var answeredTurns = new HashSet<string>(StringComparer.Ordinal);
@@ -113,7 +144,10 @@ public partial class MainWindow
                 return IsConversationEntryVisible(entry) && !(entry.Kind == "에이전트" && entry.Stage == "중간보고"
                     && entry.TurnId.Length != 0 && answeredTurns.Contains(entry.TurnId));
             }).Reverse().ToList();
-            return ConversationDiagnostics.Clean(visible);
+            projectionTask = CurrentTask?.Id;
+            projectionToolMessages = desk.State.Desktop.ShowHermesToolMessages;
+            projectionSource = entries.ToArray();
+            return projection = ConversationDiagnostics.Clean(visible);
         }
         return desk.State.Desktop.ShowProgressSummaries && desk.State.Desktop.ShowHermesToolMessages && !entries.Any(e => IsLegacyOutputLimitNotice(e) || TranscriptPresentation.IsInternalStageNotice(e))
             ? entries : entries.Where(IsConversationEntryVisible).ToList();
@@ -287,6 +321,10 @@ public partial class MainWindow
 
         OlderMessages.IsEnabled = userRequestsOnly ? end > 1 : offset > 0;
         NewerMessages.IsEnabled = end < entries.Count;
+        OlderMessages.Visibility = OlderMessages.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
+        NewerMessages.Visibility = LatestMessages.Visibility = NewerMessages.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
+        ConversationRange.Visibility = entries.Count > ConversationPageSize || userRequestsOnly || historyQuery.Length > 0
+            ? Visibility.Visible : Visibility.Collapsed;
         ConversationRange.Text = userRequestsOnly
             ? (entries.Count == 0 ? "사용자 요청 없음" : $"요청 {end} / {entries.Count}")
             : entries.Count == 0 ? (historyQuery.Length == 0 ? "" : "검색 결과 없음")
@@ -343,18 +381,19 @@ public partial class MainWindow
             {
                 UIElement content = entry.Kind == "에이전트 스트림" ? new TextBox { Text = entry.Text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = ChatFont(18), BorderThickness = new Thickness(0), Padding = new Thickness(0), Background = Brushes.Transparent } : Markdown(entry.Text, entry.Kind == "에이전트" && entry.Stage == "완료" ? CurrentProject?.Root : null);
                 var labeled = new StackPanel(); if (entry.Kind != "사용자" && desk.State.Desktop.ShowProgressSummaries) labeled.Children.Add(new TextBlock { Text = TranscriptPresentation.Label(entry), Foreground = Brush("Muted"), FontSize = ChatFont(12), Margin = new Thickness(0, 0, 0, 6) }); labeled.Children.Add(content);
-                var box = new Border { Child = labeled, Padding = new Thickness(entry.Kind == "사용자" ? 16 : 0), Margin = new Thickness(0, 10, 0, 22), CornerRadius = new CornerRadius(16), Background = entry.Kind == "사용자" ? Brush("Hover") : Brushes.Transparent, HorizontalAlignment = entry.Kind == "사용자" ? HorizontalAlignment.Right : HorizontalAlignment.Stretch, MaxWidth = entry.Kind == "사용자" ? 650 : double.PositiveInfinity };
+                var box = new Border { Child = labeled, Padding = new Thickness(entry.Kind == "사용자" ? 12 : 0), Margin = new Thickness(0, 5, 0, 12), CornerRadius = new CornerRadius(16), Background = entry.Kind == "사용자" ? Brush("Hover") : Brushes.Transparent, HorizontalAlignment = entry.Kind == "사용자" ? HorizontalAlignment.Right : HorizontalAlignment.Stretch, MaxWidth = entry.Kind == "사용자" ? 650 : double.PositiveInfinity };
                 view = box;
             }
             else
             {
                 var firstLine = entry.Text.IndexOf('\n');
-                var shortText = isError ? "오류 상세 보기" : entry.Text[..Math.Min(95, firstLine < 0 ? entry.Text.Length : firstLine)];
+                var shortText = isError ? (IsCommandDetail(entry) ? "명령 실패 · 오류 상세 보기" : "오류 상세 보기") : entry.Text[..Math.Min(95, firstLine < 0 ? entry.Text.Length : firstLine)];
                 if (!isError && (firstLine < 0 ? entry.Text.Length : firstLine) > 95) shortText += "…";
                 var header = new DockPanel(); header.Children.Add(MakeIcon(entry.Kind.Contains("명령") ? "code" : entry.Kind.Contains("파일") ? "document" : "chat", 16));
                 header.Children.Add(new TextBlock { Text = TranscriptPresentation.Label(entry) + " " + entry.Kind + "  " + shortText, Foreground = Brush("Muted"), FontSize = ChatFont(13), TextTrimming = TextTrimming.CharacterEllipsis });
                 var trackExpansion = isError || IsCommandDetail(entry);
-                var expansionKey = trackExpansion ? (isError ? "error|" : "") + CommandExpansionKey(entry) : "";
+                // Keep a user's explicit command expansion when a running command fails.
+                var expansionKey = trackExpansion ? (isError && !IsCommandDetail(entry) ? "error|" : "") + CommandExpansionKey(entry) : "";
                 var expander = new Expander { Header = header, Margin = new Thickness(0, 2, 0, 12), IsExpanded = trackExpansion ? commandExpansion.GetValueOrDefault(expansionKey) : entry.Kind is "호스트 보고" or "오류" or "진행 요약" or "작업 진행" or "계획" or "명령 출력" or "브라우저 소스" };
                 if (expander.IsExpanded) expander.Content = Markdown(entry.Text);
                 expander.Expanded += (_, _) => { if (trackExpansion) commandExpansion[expansionKey] = true; expander.Content ??= Markdown(entry.Text); };

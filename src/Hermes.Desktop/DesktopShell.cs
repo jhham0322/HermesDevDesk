@@ -48,7 +48,7 @@ public partial class MainWindow
         if (full || !string.IsNullOrWhiteSpace(Search.Text)) { Refresh(); return; }
         if (CurrentTask is not { } task || task.Id != taskId) return;
         if (!userRequestsOnly) RenderConversation();
-        TaskStatus.Text = task.Status + "  /  " + task.Updated.ToLocalTime().ToString("g");
+        UpdateComposerStatus(desk.Approvals.Count(a => a.Params.Text("threadId") == task.ThreadId));
         if (TaskDetails.IsVisible) TaskDetails.Text = Review.Detail(desk.State, task);
     }
 
@@ -66,6 +66,11 @@ public partial class MainWindow
         InitializeProcessPanel();
         GitRunner.Executable = desk.State.Desktop.GitExecutable;
         refreshTimer.Tick += (_, _) => ApplyQueuedStreamRefresh();
+        SizeChanged += (_, e) =>
+        {
+            if (e.WidthChanged && InspectorPane.Visibility == Visibility.Visible)
+                SetSidebar(desk.State.Desktop.SidebarVisible && ActualWidth >= 1400);
+        };
         InspectorSplitter.DragCompleted += (_, _) => SaveInspectorWidth();
         InspectorTabs.SelectedIndex = Math.Clamp(desk.State.Desktop.InspectorTabIndex, 0, InspectorTabs.Items.Count - 1);
         InspectorTabs.SelectionChanged += (_, e) => { if (ReferenceEquals(e.OriginalSource, InspectorTabs) && InspectorTabs.SelectedIndex >= 0) { desk.State.Desktop.InspectorTabIndex = InspectorTabs.SelectedIndex; desk.Store.Save(desk.State); } };
@@ -81,12 +86,30 @@ public partial class MainWindow
         var dark = new[] { "#191919", "#202020", "#252525", "#ECECEC", "#A1A1A1", "#353535", "#2B2B2B", "#363636", "#ECECEC", "#242424" };
         for (var i = 0; i < keys.Length; i++) Application.Current.Resources[keys[i]] = new SolidColorBrush((Color)ColorConverter.ConvertFromString((desk.State.Desktop.DarkTheme ? dark : light)[i]));
         conversationStamp = "";
+        TaskStatus.Text = "";
         sidebarStamp = "";
         renderedConversation = null; renderedEntries.Clear();
     }
     private void Theme_Click(object sender, RoutedEventArgs e) { desk.State.Desktop.DarkTheme = !desk.State.Desktop.DarkTheme; ApplyTheme(); desk.Save(); }
-    private void SetSidebar(bool show) { SidebarPane.Visibility = show ? Visibility.Visible : Visibility.Collapsed; SidebarColumn.Width = new GridLength(show ? 358 : 0); }
-    private void Sidebar_Click(object sender, RoutedEventArgs e) { desk.State.Desktop.SidebarVisible = !desk.State.Desktop.SidebarVisible; SetSidebar(desk.State.Desktop.SidebarVisible); desk.Save(); }
+    private const double MinimumConversationWidth = 376;
+    private void SetSidebar(bool show)
+    {
+        // Constrain the rendered pane only. A wider saved preference returns when there is room.
+        const double railAndBorders = 82, sidebarWidth = 288;
+        var available = (ActualWidth > 0 ? ActualWidth : MinWidth) - railAndBorders - MinimumConversationWidth;
+        var inspector = InspectorPane.Visibility == Visibility.Visible;
+        if (inspector && show && available < sidebarWidth + 200)
+        {
+            // Explicit sidebar/search access takes precedence over a pane which won't fit.
+            desk.State.Desktop.InspectorVisible = false;
+            SetInspector(false);
+            inspector = false;
+        }
+        SidebarPane.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        SidebarColumn.Width = new GridLength(show ? sidebarWidth : 0);
+        InspectorColumn.MaxWidth = inspector ? Math.Max(200, available - SidebarColumn.Width.Value) : double.PositiveInfinity;
+    }
+    private void Sidebar_Click(object sender, RoutedEventArgs e) { desk.State.Desktop.SidebarVisible = SidebarPane.Visibility != Visibility.Visible; SetSidebar(desk.State.Desktop.SidebarVisible); desk.Save(); }
     private void SetInspector(bool show)
     {
         var alreadyOpen = InspectorPane.Visibility == Visibility.Visible && InspectorColumn.Width.Value > 0;
@@ -100,7 +123,8 @@ public partial class MainWindow
     private void SaveInspectorWidth()
     {
         if (InspectorPane.Visibility != Visibility.Visible || !double.IsFinite(InspectorColumn.ActualWidth) || InspectorColumn.ActualWidth < 200) return;
-        desk.State.Desktop.InspectorWidth = InspectorColumn.ActualWidth;
+        desk.State.Desktop.InspectorWidth = InspectorColumn.Width.IsAbsolute
+            ? Math.Max(InspectorColumn.ActualWidth, InspectorColumn.Width.Value) : InspectorColumn.ActualWidth;
         ContentColumn.Width = new GridLength(1, GridUnitType.Star);
         desk.Store.Save(desk.State);
     }
@@ -132,14 +156,15 @@ public partial class MainWindow
         browserEnable.IsChecked = CurrentProject?.BrowserEnabled == true;
         computerEnable.IsChecked = CurrentProject?.ComputerEnabled == true;
         StopButton.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
-        CompactRunningStatus.Visibility = composerCollapsed && running ? Visibility.Visible : Visibility.Collapsed;
+
         UpdateSendToolTip();
         var approvals = desk.Approvals.Count(a => a.Params.Text("threadId") == CurrentTask?.ThreadId);
+        UpdateComposerStatus(approvals);
         ApprovalBadge.Visibility = approvals > 0 ? Visibility.Visible : Visibility.Collapsed;
         ApprovalBadge.Content = $"승인 {approvals}개 검토";
         var changed = CurrentTask?.ChangedFiles.Count ?? 0;
         ChangeSummary.Visibility = changed > 0 ? Visibility.Visible : Visibility.Collapsed;
-        ChangeSummary.Content = $"{changed}개 파일 변경됨 · 검토";
+        ChangeSummary.Content = $"변경 {changed}개 검토";
     }
     private void UpdateSendToolTip() => StartButton.ToolTip = PendingModelSwitchWhileRunning()
         ? "다른 연결을 사용 중입니다. 현재 작업이 끝나면 이 채팅에서 전송할 수 있습니다."
@@ -277,7 +302,7 @@ public partial class MainWindow
         {
             var tasks = byProject[project.Id]; if (Search.Text.Length > 0 && !tasks.Any()) continue;
             var header = new StackPanel { Orientation = Orientation.Horizontal }; header.Children.Add(MakeIcon("folder"));
-            header.Children.Add(new TextBlock { Text = project.Name, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 260, FontSize = 18 });
+            header.Children.Add(new TextBlock { Text = project.Name, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 194, FontSize = 16 });
             var panel = new StackPanel();
             var select = new Button { Content = "이 프로젝트에서 새 채팅", HorizontalContentAlignment = HorizontalAlignment.Left, Foreground = Brush("Muted"), FontSize = 12, Padding = new Thickness(30, 7, 8, 7) };
             select.Click += (_, _) => { Projects.SelectedItem = project; NewTask_Click(this, new RoutedEventArgs()); Prompt.Focus(); }; panel.Children.Add(select);
@@ -304,21 +329,21 @@ public partial class MainWindow
             var task = desk.State.Tasks.FirstOrDefault(t => t.Id == id); if (task == null || task.Archived) { openChats.Remove(id); continue; }
             var tab = new StackPanel { Orientation = Orientation.Horizontal };
             var projectName = desk.State.Projects.FirstOrDefault(project => project.Id == task.ProjectId)?.Name ?? "";
-            var select = new Button { Content = (DeskController.IsRunning(task) ? "● " : "") + ShortTitle(task.Title), ToolTip = projectName + " / " + task.Title + " · " + task.Status, Background = task == CurrentTask ? Brush("Selected") : Brushes.Transparent };
+            var select = new Button { Padding = new Thickness(8, 4, 8, 4), Content = (DeskController.IsRunning(task) ? "● " : "") + ShortTitle(task.Title), ToolTip = projectName + " / " + task.Title + " · " + task.Status, Background = task == CurrentTask ? Brush("Selected") : Brushes.Transparent };
             select.Click += (_, _) => SelectTask(task); tab.Children.Add(select);
-            var close = new Button { Content = "×", ToolTip = "탭 닫기 · 작업은 계속 실행됩니다" };
+            var close = new Button { Padding = new Thickness(5, 4, 5, 4), Content = "×", ToolTip = "탭 닫기 · 작업은 계속 실행됩니다" };
             close.Click += (_, _) => { closedChats.Add(id); openChats.Remove(id); if (CurrentTask == task && openChats.LastOrDefault() is { } next) SelectTask(desk.State.Tasks.First(t => t.Id == next)); else if (CurrentTask == task) NewTask_Click(this, new RoutedEventArgs()); RenderChatTabs(); };
             tab.Children.Add(close); ChatTabs.Children.Add(tab);
         }
-        var add = new Button { Content = "+", ToolTip = "새 채팅" }; add.Click += NewTask_Click; ChatTabs.Children.Add(add);
+        var add = new Button { Padding = new Thickness(8, 4, 8, 4), Content = "+", ToolTip = "새 채팅" }; add.Click += NewTask_Click; ChatTabs.Children.Add(add);
     }
     private FrameworkElement TaskButton(WorkItem task)
     {
         if (ChatSelectionMode.IsChecked == true) return BuildChatSelectionRow(task);
         var row = new DockPanel();
         if (DeskController.IsRunning(task)) { var state = new TextBlock { Text = "진행", Foreground = Brush("Muted"), FontSize = 10, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) }; DockPanel.SetDock(state, Dock.Right); row.Children.Add(state); }
-        row.Children.Add(new TextBlock { Text = ShortTitle(task.Title), TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 18 });
-        var button = new Button { Content = row, HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(28, 9, 10, 9), Margin = new Thickness(0), ToolTip = task.Title + " · " + task.Status, Background = task == CurrentTask ? Brush("Selected") : Brushes.Transparent };
+        row.Children.Add(new TextBlock { Text = ShortTitle(task.Title), TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 15 });
+        var button = new Button { Content = row, HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(22, 7, 8, 7), Margin = new Thickness(0), ToolTip = task.Title + " · " + task.Status, Background = task == CurrentTask ? Brush("Selected") : Brushes.Transparent };
         button.Click += (_, _) => SelectTask(task); button.ContextMenu = ChatMenu(task); return button;
     }
     private ContextMenu ChatMenu(WorkItem task)

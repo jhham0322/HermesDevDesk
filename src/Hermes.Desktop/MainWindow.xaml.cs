@@ -104,7 +104,7 @@ public partial class MainWindow : Window
         RootLabel.Text = CurrentProject?.Name ?? "";
         RootLabel.ToolTip = CurrentProject?.Root;
         RootLabel.Visibility = CurrentProject == null ? Visibility.Collapsed : Visibility.Visible;
-        TaskStatus.Text = CurrentTask == null ? "" : CurrentTask.Status + "  /  " + CurrentTask.Updated.ToLocalTime().ToString("g");
+
         TaskDetails.Text = CurrentTask == null ? "선택한 작업 없음" : Review.Detail(desk.State, CurrentTask);
         Writable.IsEnabled = CurrentTask == null || !DeskController.IsRunning(CurrentTask);
         ContinueUntilComplete.IsEnabled = CurrentTask == null || !DeskController.IsRunning(CurrentTask);

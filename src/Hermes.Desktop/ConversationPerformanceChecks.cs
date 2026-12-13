@@ -45,5 +45,6 @@ public partial class MainWindow
         var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
         using (var file = File.Create(Path.Combine(data, "conversation.png"))) encoder.Save(file);
         File.WriteAllText(Path.Combine(data, "conversation-performance.json"), JsonSerializer.Serialize(new { checks, messages = task.Transcript.Count, realizedViews = MessageStack.Children.Count, initialMs, appendMs, realModelCalls = 0 }, new JsonSerializerOptions { WriteIndented = true }));
+        await MeasureWorkspace(data, task);
     }
 }

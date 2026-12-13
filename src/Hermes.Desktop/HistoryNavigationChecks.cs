@@ -29,6 +29,7 @@ public partial class MainWindow
         for (var i = 0; i < 111; i++)
             task.Transcript.Add(new TranscriptEntry("사용자", i == 12 ? "오래된 검색 전용 문구" : $"record #{i}", DateTime.UtcNow, $"history-{i}"));
         desk.Save(); SelectTask(task); Width = MinWidth; Height = Math.Max(MinHeight, 750); await Pump();
+        SearchHistory.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Pump();
         var composer = (FrameworkElement)HistorySearchBar.Parent;
         var searchAt = HistorySearchBar.TranslatePoint(new Point(), composer);
         var promptAt = Prompt.TranslatePoint(new Point(), composer);

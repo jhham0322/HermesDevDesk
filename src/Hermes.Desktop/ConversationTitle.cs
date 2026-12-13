@@ -26,6 +26,7 @@ public partial class MainWindow
         TaskTitle.MaxHeight = titleExpanded ? double.PositiveInfinity : 78;
         TitleExpand.Content = titleExpanded ? "제목 접기" : "제목 펼치기";
         TitleExpand.IsEnabled = CurrentTask != null && shortTitle != full;
+        TitleExpand.Visibility = TitleExpand.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
         TitleCopy.IsEnabled = CurrentTask != null;
         TaskTitle.TextTrimming = titleExpanded ? TextTrimming.None : TextTrimming.CharacterEllipsis;
         TaskTitle.TextWrapping = titleExpanded ? TextWrapping.Wrap : TextWrapping.NoWrap;

@@ -136,6 +136,7 @@ public partial class MainWindow
     private void RefreshAttachments()
     {
         Attachments.ItemsSource = pendingImages.Cast<object>().Concat(pendingFiles).ToList();
+        Attachments.Visibility = Attachments.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         AttachmentHint.Text = pendingImages.Count + pendingFiles.Count == 0
             ? "Ctrl+V 캡처 붙여넣기 · 이미지 4개/40MB · 파일 10개/50MB"
             : $"이미지 {pendingImages.Count}개 · 파일 {pendingFiles.Count}개 · 이미지는 모델로 전송, 파일은 작업 폴더 사본과 텍스트 미리보기로 전달";

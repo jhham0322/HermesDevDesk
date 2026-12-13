@@ -10,7 +10,7 @@ public partial class MainWindow
     internal void WriteWindowPlacementReport(string directory)
     {
         GetWindowRect(new WindowInteropHelper(this).Handle, out var rect);
-        File.WriteAllText(Path.Combine(directory, "placement-child.json"), JsonSerializer.Serialize(new { state = WindowState.ToString(), left = rect.Left, top = rect.Top, width = rect.Right - rect.Left, height = rect.Bottom - rect.Top, inspectorWidth = InspectorColumn.Width.Value, inspectorActualWidth = InspectorColumn.ActualWidth, inspectorVisible = InspectorPane.Visibility == Visibility.Visible, inspectorTab = InspectorTabs.SelectedIndex }));
+        File.WriteAllText(Path.Combine(directory, "placement-child.json"), JsonSerializer.Serialize(new { state = WindowState.ToString(), left = rect.Left, top = rect.Top, width = rect.Right - rect.Left, height = rect.Bottom - rect.Top, inspectorWidth = InspectorColumn.Width.Value, inspectorActualWidth = InspectorColumn.ActualWidth, chatWidth = ContentColumn.ActualWidth, inspectorVisible = InspectorPane.Visibility == Visibility.Visible, inspectorTab = InspectorTabs.SelectedIndex }));
     }
     internal async Task RunWindowPersistenceChecks(string directory)
     {
@@ -35,7 +35,10 @@ public partial class MainWindow
         await Task.Delay(400); SaveWindowGeometry(); windowSaveTimer.Stop();
         var saved = desk.State.Desktop.WindowBounds ?? throw new IOException("Window bounds not saved");
         var normal = await Restart();
-        Check(normal.GetProperty("inspectorVisible").GetBoolean() && Math.Abs(normal.GetProperty("inspectorActualWidth").GetDouble() - 820) < 2, "user-sized right panel restored after actual process restart");
+        Check(normal.GetProperty("inspectorVisible").GetBoolean() && Math.Abs(normal.GetProperty("inspectorWidth").GetDouble() - 820) < 2
+            && normal.GetProperty("chatWidth").GetDouble() >= MinimumConversationWidth - 2
+            && normal.GetProperty("inspectorActualWidth").GetDouble() is >= 200 and <= 822,
+            "right panel preference restored after restart and fitted to available chat space");
         Check(normal.GetProperty("inspectorTab").GetInt32() == 8, "right panel selected tab restored after restart");
         Check(normal.GetProperty("state").GetString() == "Normal", "normal state restored after process restart");
         Check(Math.Abs(normal.GetProperty("left").GetInt32() - saved.Left) <= 2 && Math.Abs(normal.GetProperty("top").GetInt32() - saved.Top) <= 2, "window location restored after process restart");

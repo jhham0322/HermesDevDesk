@@ -22,13 +22,13 @@ public partial class MainWindow
         Check(label.Text.Contains("[local-model-v2][중간보고]")&&label.Text.Contains("요청 local-alias"),"actual model and request alias shown separately on real control");
         var textControl=panel.Children[1];ChatMessages.Delta(task,"ui-answer"," 검증 전 완료를 주장하지 않습니다.");conversationStamp="";RenderConversation();
         Check(ReferenceEquals(textControl,((StackPanel)((Border)MessageStack.Children[1]).Child).Children[1]),"streaming preserves editable selection control while updating source label");
-        desk.State.Desktop.ExecutionBudget.MaxRounds=1;task.Status="실행 중";var process=(TaskProcess)typeof(DeskController).GetMethod("BeginProcess",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!.Invoke(desk,new object[]{task,"출처와 제한된 단계 검증"})!;
+        desk.State.Desktop.ExecutionBudget.MaxRounds=1;desk.State.Desktop.ExecutionBudget.PauseAtStageLimit=true;task.Status="실행 중";var process=(TaskProcess)typeof(DeskController).GetMethod("BeginProcess",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!.Invoke(desk,new object[]{task,"출처와 제한된 단계 검증",false})!;
         using(var done=JsonDocument.Parse("""{"threadId":"owned-ui-thread","turn":{"id":"owned-ui-turn","status":"completed"}}"""))typeof(DeskController).GetMethod("Handle",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!.Invoke(desk,new object[]{new ServerEvent("turn/completed",done.RootElement)});
         conversationStamp="";RenderConversation();Check(process.PausedForBudget&&task.Status!="완료","actual host turn boundary creates budget checkpoint instead of completion");
         CaptureProgressVisibility(data,"execution-sources");
         ShowProgressSummaries.IsChecked=false;ShowProgressSummaries.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         Check(MessageStack.Children.Count==1&&task.Transcript.Count==4,"report toggle hides model and host reports while preserving answer and raw history");
-        ShowProgressSummaries.IsChecked=true;ShowProgressSummaries.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));Check(MessageStack.Children.Count==4,"reports restore after toggling back on");
+        ShowProgressSummaries.IsChecked=true;ShowProgressSummaries.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));Check(MessageStack.Children.Count==3 && task.Transcript.Count(TranscriptPresentation.IsInternalStageNotice)==1,"reports restore except internal stage bookkeeping");
         _ = Dispatcher.BeginInvoke(() => { var dialog=Application.Current.Windows.OfType<Window>().Single(w=>w.Title=="단계별 실행 예산");var controls=(StackPanel)dialog.Content;var fields=controls.Children.OfType<TextBox>().ToArray();fields[0].Text="4";fields[1].Text="12";fields[2].Text="2";controls.Children.OfType<Button>().Single().RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); });
         ExecutionBudget_Click(this,new RoutedEventArgs());
         Check(desk.State.Desktop.ExecutionBudget.MaxRounds==4&&new StateStore(data).Load().Desktop.ExecutionBudget.MaxMinutes==12,"budget dialog saves user-selected limits for future stages");

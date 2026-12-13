@@ -108,7 +108,8 @@ public sealed class StateStore
 {
     public int SaveCount { get; private set; }
     private readonly string path;
-    private static readonly JsonSerializerOptions SnapshotOptions = new() { WriteIndented = true };
+    // Internal snapshots are rewritten frequently. Keep the same data and escaping without pretty-print whitespace.
+    private static readonly JsonSerializerOptions SnapshotOptions = new();
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, object> PathLocks = new(StringComparer.OrdinalIgnoreCase);
     private readonly object sync;
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<TranscriptEntry, SanitizedEntry> sanitizedEntries = new();

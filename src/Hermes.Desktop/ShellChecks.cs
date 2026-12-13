@@ -34,7 +34,7 @@ public partial class MainWindow
         Check(SidebarGroups.Children.OfType<TextBlock>().Any(t => t.Text == "고정됨"), "pinned section renders");
         SelectTask(first); Check(TaskTitle.Text == "고정된 UI 채팅", "renamed header renders");
         desk.State.Desktop.SidebarVisible = false; SetSidebar(false); Check(SidebarColumn.Width.Value == 0, "sidebar collapses");
-        desk.State.Desktop.SidebarVisible = true; SetSidebar(true); Check(SidebarColumn.Width.Value == 358, "sidebar restores width");
+        desk.State.Desktop.SidebarVisible = true; SetSidebar(true); Check(SidebarColumn.Width.Value == 288, "sidebar restores width");
         var originalInspectorWidth = desk.State.Desktop.InspectorWidth;
         OpenPanel(1); InspectorColumn.Width = new GridLength(820); UpdateLayout();
         InspectorSplitter.RaiseEvent(new System.Windows.Controls.Primitives.DragCompletedEventArgs(0, 0, false) { RoutedEvent = System.Windows.Controls.Primitives.Thumb.DragCompletedEvent });

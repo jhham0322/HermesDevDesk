@@ -79,18 +79,16 @@ public partial class MainWindow
         Prompt.Text = "첨부파일 내용을 설명해줘";
         const string expectedDraft = "첨부파일 내용을 설명해줘";
         UpdateLayout();
-        var expandedHeight = ChatComposer.ActualHeight;
+        var compactHeight = ChatComposer.ActualHeight;
         void Toggle() { ComposerToggle.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent)); UpdateLayout(); }
         void Check(bool pass, string message) { if (!pass) throw new IOException(message); }
+        Check(Prompt.IsVisible && StartButton.IsVisible && StartButton.IsEnabled && ComposerToggle.IsVisible &&
+            TaskStatus.IsVisible && TaskStatus.Text == "작업 완료" && !HistorySearchBar.IsVisible && !Attachments.IsVisible &&
+            Model.IsVisible && Effort.IsVisible && ContinueUntilComplete.IsVisible && !StopButton.IsVisible &&
+            !ComposerExecutionOptions.IsVisible && !ProviderHint.IsVisible && Prompt.Text == expectedDraft,
+            "Compact composer layout or draft continuity failed");
         Toggle();
-        Check(ChatComposer.ActualHeight < expandedHeight && Prompt.IsVisible && StartButton.IsVisible &&
-            StartButton.IsEnabled && ComposerToggle.IsVisible && !CompactRunningStatus.IsVisible &&
-            !HistorySearchBar.IsVisible && !Attachments.IsVisible && !Model.IsVisible && !Effort.IsVisible &&
-            !StopButton.IsVisible && !TaskStatus.IsVisible && !ComposerApprovalOptions.IsVisible &&
-            !ComposerReviewOptions.IsVisible && !ComposerExecutionOptions.IsVisible && !ProviderHint.IsVisible &&
-            Prompt.Text == expectedDraft, "Compact composer layout or draft continuity failed");
-        Toggle();
-        Check(HistorySearchBar.IsVisible && Attachments.IsVisible && Model.IsVisible && Effort.IsVisible &&
+        Check(ChatComposer.ActualHeight > compactHeight && TaskStatus.IsVisible && Model.IsVisible && Effort.IsVisible &&
             ComposerExecutionOptions.IsVisible && ProviderHint.IsVisible && Prompt.Text == expectedDraft,
             "Expanded composer controls or draft failed to restore");
         Toggle();
@@ -98,15 +96,15 @@ public partial class MainWindow
         try
         {
             var runningDeadline = DateTime.UtcNow.AddSeconds(12);
-            while (DateTime.UtcNow < runningDeadline && (generations < 2 || !CompactRunningStatus.IsVisible)) await Task.Delay(50);
-            Check(generations == 2 && CompactRunningStatus.IsVisible && !StopButton.IsVisible && Prompt.IsVisible &&
+            while (DateTime.UtcNow < runningDeadline && (generations < 2 || !StopButton.IsVisible)) await Task.Delay(50);
+            Check(generations == 2 && TaskStatus.IsVisible && TaskStatus.Text.StartsWith("실행 중") && StopButton.IsVisible && Prompt.IsVisible &&
                 StartButton.IsVisible, "Compact running status or actual send failed");
         }
         finally { guideRelease.TrySetResult(); }
         until = DateTime.UtcNow.AddSeconds(30);
         while (DateTime.UtcNow < until && (generations < 2 || !desk.State.Tasks.Any(t => t.Status == "완료")))
             await Task.Delay(50);
-        if (!followupFileSent || generations != 2 || probes != 0 || CompactRunningStatus.IsVisible) throw new IOException("Follow-up did not receive same-chat attachment content");
+        if (!followupFileSent || generations != 2 || probes != 0 || StopButton.IsVisible || TaskStatus.Text != "작업 완료") throw new IOException("Follow-up did not receive same-chat attachment content");
         var candidate = desk.SaveModelConnection(new() { Endpoint = server.BaseUri.AbsoluteUri.TrimEnd('/') + "/v1",
             Deployment = localModel, Protocol = ProviderProtocol.GatewayChatCompletions, Authentication = ProviderAuth.None, UseAdvancedSettings = true }, null, alias: "QN 4 · 5080");
         desk.Configure(new() { Mode = ConnectionMode.ExistingChatGptCli, OAuthAccountId = "synthetic-stale-account",
