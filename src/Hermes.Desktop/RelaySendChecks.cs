@@ -152,7 +152,10 @@ public partial class MainWindow
         Check((Model.SelectedItem as string) == selectedBinding && sibling.PreferredLocalConnectionId == null && generations == 3 && models == 0,
             "Reopening an assigned chat should restore its local choice without requesting a model or starting Ollama");
         Model.SelectedItem = DeskController.ChatGptCatalogPending;
-        Check(failed.PreferredLocalConnectionId == null, "Choosing a different source must remove the local startup assignment");
+        Check(failed.PreferredLocalConnectionId == autoModel.Id && failed.ComposerModel?.SourceId == autoModel.Id,
+            "A catalog refresh action is not a new model and does not erase the per-chat selection");
+        Model.SelectedItem = desk.State.ModelConnections.Where(c => c.Id != autoModel.Id).Select(desk.RegisteredModelChoice).First();
+        Check(failed.PreferredLocalConnectionId == null, "Choosing a different model must remove the local startup assignment");
         File.WriteAllText(Path.Combine(data, "relay-send-report.json"), JsonSerializer.Serialize(new { passed = true, exactModel = "gpt-6-luna", probes, generations, models, unexpectedRoutes, noExistingTask = true, missingUsageSupported = true, actualOfficialEngine = true, imageSent, fileSent, drmSkillSent, followupFileSent, attachmentOnlySend = true, compactComposerLayoutAndSend = true, programmaticWpfButton = true, engineConnectSentNoRequests = true, realCompanyRequests = false, registeredModelAfterFailure = oneTurnLocalSent, plainChatOneTurn = true, stageNoiseHidden = true, perChatOllamaBinding = true }));
     }
 }

@@ -143,7 +143,7 @@ public partial class MainWindow : Window
     }
     private bool CanSubmit() => !closing && !connectingCompany && !PendingModelSwitchWhileRunning() &&
         (CurrentTask == null || !CurrentTask.Archived) &&
-        (CurrentTask?.ComposerModel is not { } pin || Model.SelectedItem is string selected && desk.ResolveConversationModelPin(pin) == selected) &&
+        (CurrentTask?.ComposerModel is not { } pin || Model.SelectedItem is string selected && (desk.IsChatGptPickerAction(selected) || desk.ResolveConversationModelPin(pin) == selected)) &&
         (CurrentTask == null || !DeskController.IsRunning(CurrentTask) || CurrentTask.Status is "실행 중" or "계속 실행 대기");
     private async Task Guard(Func<Task> action, string operation = "ui-action", bool showDialog = true)
     {
