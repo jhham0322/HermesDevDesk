@@ -105,8 +105,18 @@ public partial class MainWindow
         Check(ConversationScroll.ActualWidth >= MinimumConversationWidth - 1 && TaskStatus.ActualWidth >= 80 &&
             StartButton.TranslatePoint(new Point(StartButton.ActualWidth,0),this).X <= InspectorPane.TranslatePoint(new Point(),this).X,
             "Saved wide inspector cannot cover composer at the minimum size");
-        Width = 1280; await Dispatcher.Yield(DispatcherPriority.ApplicationIdle); UpdateLayout();
-        Check(Math.Abs(InspectorColumn.ActualWidth - 820) < 2, "Saved inspector size returns when the window widens");
+        // CI can have a desktop narrower than the requested test window.
+        // Exercise the full 1280-DIP layout, not a monitor-clamped restore.
+        var minimum = MinWidth;
+        try
+        {
+            MinWidth = Width = 1280;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle); UpdateLayout();
+            Check(ActualWidth >= 1279 && Math.Abs(InspectorColumn.ActualWidth - 820) < 2 &&
+                InspectorColumn.Width.Value == 820 && ConversationScroll.ActualWidth >= MinimumConversationWidth - 1,
+                $"Saved inspector size returns when the window widens (window={ActualWidth}, pane={InspectorColumn.ActualWidth}, chat={ConversationScroll.ActualWidth})");
+        }
+        finally { MinWidth = minimum; }
         SetInspector(false);
         File.WriteAllText(Path.Combine(data, "workspace.json"), JsonSerializer.Serialize(new
         {
