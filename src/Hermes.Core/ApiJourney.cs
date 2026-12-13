@@ -15,6 +15,11 @@ public sealed record ApiJourneyReport(int MatchingEvents, int IgnoredEvents, int
 
 public sealed record ApiJourneyStagePair(ApiJourneyRow? First, ApiJourneyRow? Second, string FirstLabel, string SecondLabel);
 
+public sealed record ApiFieldNode(string Path, string Type, string Status);
+public sealed record ApiFieldConnection(ApiFieldNode? Frontend, ApiFieldNode? Backend, ApiFieldNode? Downstream,
+    string BackendSource, string MappingEvidence, bool Connected);
+public sealed record ApiFieldMapReport(int Attempt, IReadOnlyList<ApiFieldConnection> Rows, IReadOnlyList<string> Notes,
+    int? DownstreamHttpStatus, string DownstreamBusinessCode);
 public sealed class ApiJourneyContractCapture
 {
     internal ApiJourneyContractCapture(string request, string? response, int? httpStatus, string method)
@@ -310,6 +315,152 @@ public static partial class ApiJourney
         }
         return result;
     }
+    public static ApiFieldMapReport BuildFieldMap(string json, int attempt, string? requestFilter = null, string? traceFilter = null,
+        int? selectedAction = null)
+    {
+        Event[]? capture = null;
+        BuildScoped(json, requestFilter, traceFilter, selectedAction, events => capture = events.Where(e => e.Attempt == attempt).ToArray());
+        var lines = new List<ApiFieldConnection>();
+        var notes = new List<string>();
+        if (capture is not { Length: > 0 })
+            return new(attempt, lines, ["먼저 정확한 동작 또는 요청을 선택하세요. 같은 요청의 다른 시도를 섞지 않습니다."], null, "-");
+        var selected = capture;
+        var ids = (selected[0].RequestId, selected[0].Trace);
+        Event? Stage(string stage)
+        {
+            var row = selected.Where(e => e.Stage == stage).Take(2).ToArray();
+            return row.Length == 1 ? row[0] : null;
+        }
+        var frontend = Stage("frontend-send");
+        var backend = Stage("backend-receive");
+        var downstream = Stage("downstream-send");
+        var outcome = Stage("downstream-response");
+        using var source = FieldDocument(frontend?.Body);
+        using var binding = FieldDocument(backend?.Body);
+        using var output = FieldDocument(downstream?.Body);
+        var seenInput = new HashSet<string>(StringComparer.Ordinal);
+        var seenBinding = new HashSet<string>(StringComparer.Ordinal);
+        var seenOutput = new HashSet<string>(StringComparer.Ordinal);
+        int skipped = 0;
+        // BuildScoped accepted this same bounded document as a valid typed envelope.
+        using var doc = JsonDocument.Parse(json, new() { MaxDepth = 28 });
+        if (Get(doc.RootElement, "fieldMappings") is { ValueKind: JsonValueKind.Array } mappings)
+        {
+            foreach (var map in mappings.EnumerateArray().Take(48))
+            {
+                if (map.ValueKind != JsonValueKind.Object || !UniqueKeys(map) || Text(map, "requestId") != ids.Item1 ||
+                    Text(map, "traceId") != ids.Item2 || (Get(map, "traceId") != null && !ValidTrace(Text(map,"traceId"))) ||
+                    (Get(map,"attempt") is not { } observedAttempt || !observedAttempt.TryGetInt32Safe(out var declaredAttempt) || declaredAttempt != attempt))
+                { skipped++; continue; }
+                var fi = FieldPointer(Text(map,"frontendPointer")); var bi = FieldPointer(Text(map,"backendPointer")); var oi = FieldPointer(Text(map,"downstreamPointer"));
+                var evidence = Text(map,"evidence") switch
+                { "code-location" => SafeLocation(Get(map,"codeLocation")), "recorded-binding" => "제공된 명시적 연결 기록", _ => null };
+                var method = Text(map,"backendSource") switch
+                { "json-body" => "JSON 본문", "query" => "쿼리", "path" => "경로", "form" => "폼", "headers" => "헤더", _ => "출처 미기록" };
+                if (fi == null || bi == null || oi == null || evidence == null) { skipped++; continue; }
+                seenInput.Add(fi.Pointer); seenBinding.Add(bi.Pointer); seenOutput.Add(oi.Pointer);
+                var from = FieldAt(source, fi);
+                var midway = method is "쿼리" or "경로" or "폼" or "헤더"
+                    ? new ApiFieldNode(bi.Label,"-","본문 밖 바인딩 · 실제 타입 미확인")
+                    : FieldAt(binding, bi);
+                var target = FieldAt(output, oi);
+                lines.Add(new(from, midway, target, method, evidence, true));
+            }
+            if (mappings.GetArrayLength() > 48) notes.Add("필드 연결 증빙은 처음 48개만 검사했습니다.");
+        }
+        else notes.Add("해당 시도에 명시적 필드 연결 증빙이 없습니다. 같은 이름 또는 같아 보이는 값만으로 연결하지 않습니다.");
+        if (skipped > 0) notes.Add($"다른 상관 범위, 민감 경로, 또는 불완전한 연결 기록 {skipped}개는 그리지 않았습니다.");
+        if (lines.Count == 0 && !notes.Any(n => n.Contains("명시적", StringComparison.Ordinal)))
+            notes.Add("선택 시도에 명시적으로 확인할 수 있는 연결 기록이 없습니다. 값에서 경로를 추정하지 않습니다.");
+        var columns = new[] { Isolated(source,seenInput), Isolated(binding,seenBinding), Isolated(output,seenOutput) };
+        for (int col = 0; col < columns.Length; col++)
+        {
+            foreach (var node in columns[col])
+                lines.Add(new(col == 0 ? node : null, col == 1 ? node : null, col == 2 ? node : null, "-", "연결 미확인 · 이 지점에서만 관측", false));
+        }
+        if (columns.Any(column => column.Count == 48)) notes.Add("각 지점의 독립 관측은 처음 48개 경로만 표시했습니다.");
+        notes.Add("선은 제공한 위치/연결 기록을 나타냅니다. 실제 값·코드 실행·서버 실패 원인은 입증하지 않습니다.");
+        return new(attempt, lines, notes, outcome?.Http, outcome?.Business ?? "-");
+    }
+
+    private sealed record PointerInfo(string Pointer, string Label, string[] Parts);
+    private static PointerInfo? FieldPointer(string text)
+    {
+        if (text.Length is < 2 or > 220 || !text.StartsWith('/')) return null;
+        var parts = text[1..].Split('/');
+        if (parts.Length > 8 || parts.Any(part => !Field.IsMatch(part) || IsSensitive(part))) return null;
+        return new(text, "$." + string.Join(".", parts.Select(Safety.Redact)), parts);
+    }
+    private static JsonDocument? FieldDocument(string? body)
+    {
+        if (body == null) return null;
+        var document = JsonDocument.Parse(body, new() { MaxDepth = 28 });
+        if (document.RootElement.ValueKind is not (JsonValueKind.Object or JsonValueKind.Array))
+        { document.Dispose(); return null; }
+        return document;
+    }
+    private static string? SafeLocation(JsonElement? location)
+    {
+        if (location is not { ValueKind: JsonValueKind.Object } origin || !UniqueKeys(origin) ||
+            Get(origin,"line") is not { } v || !v.TryGetInt32Safe(out var line) || line is < 1 or > 5_000_000)
+            return null;
+        var path = Text(origin,"file");
+        if (path.Length is < 1 or > 200 || path.Contains("..", StringComparison.Ordinal) || path.Contains(':') ||
+            path.StartsWith('/') || path.StartsWith('\\') || path.Any(char.IsControl)) return null;
+        var local = path.Split(['/','\\'], StringSplitOptions.RemoveEmptyEntries).LastOrDefault();
+        if (local == null || IsSensitive(local) || !Regex.IsMatch(local, @"\A[\p{L}\p{Nd}_-]{1,48}\.(?:cs|java|js|ts|tsx|jsx|kt|py|go|json|xml)\z", RegexOptions.CultureInvariant)) return null;
+        return "제공된 코드 위치 " + Safety.Redact(local) + ":" + line.ToString(CultureInfo.InvariantCulture);
+    }
+    private static ApiFieldNode FieldAt(JsonDocument? doc, PointerInfo path)
+    {
+        if (doc == null) return new(path.Label,"-","본문 미관측");
+        var node = doc.RootElement;
+        foreach (var part in path.Parts)
+        {
+            if (node.ValueKind == JsonValueKind.Object)
+            {
+                if (!UniqueKeys(node)) return new(path.Label,"-","중복 키 · 관측 미확인");
+                if (!node.TryGetProperty(part,out var property)) return new(path.Label,"-","캡처 본문에 없음");
+                node = property;
+            }
+            else if (node.ValueKind == JsonValueKind.Array && int.TryParse(part,NumberStyles.None,CultureInfo.InvariantCulture,out var ix) &&
+                ix >= 0 && ix < node.GetArrayLength() && ix.ToString(CultureInfo.InvariantCulture) == part) node = node[ix];
+            else return new(path.Label,"-","캡처 본문에 없음");
+        }
+        return new(path.Label, Kind(node),"관측");
+    }
+    private static string Kind(JsonElement value) => value.ValueKind switch
+    { JsonValueKind.String=>"string", JsonValueKind.Number=>"number", JsonValueKind.Object=>"object", JsonValueKind.Array=>"array",
+        JsonValueKind.True or JsonValueKind.False=>"boolean", _=>"null" };
+    private static List<ApiFieldNode> Isolated(JsonDocument? document, HashSet<string> mapped)
+    {
+        var found = new List<ApiFieldNode>();
+        if (document == null) return found;
+        int budget = 460;
+        void Walk(JsonElement node, string pointer, string label, int depth)
+        {
+            if (--budget < 0 || depth > 5 || found.Count >= 48) return;
+            if (node.ValueKind == JsonValueKind.Object && UniqueKeys(node))
+            {
+                foreach (var p in node.EnumerateObject())
+                {
+                    if (budget < 0 || found.Count >= 48) break;
+                    if (!Field.IsMatch(p.Name) || IsSensitive(p.Name)) continue;
+                    Walk(p.Value, pointer + "/" + p.Name, label + "." + Safety.Redact(p.Name), depth+1);
+                }
+            }
+            else if (node.ValueKind == JsonValueKind.Array)
+            {
+                for (int i=0; i<Math.Min(3,node.GetArrayLength()); i++)
+                { var index=i.ToString(CultureInfo.InvariantCulture); Walk(node[i],pointer+"/"+index,label+"."+index,depth+1); }
+            }
+            else if (node.ValueKind != JsonValueKind.Object && pointer.Length > 0 && !mapped.Contains(pointer))
+                found.Add(new(label,Kind(node),"관측"));
+        }
+        Walk(document.RootElement,"","$",0);
+        return found;
+    }
+
     private static bool TryGetInt32Safe(this JsonElement value, out int result)
     { result = 0; return value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out result); }
     private static JsonElement? Get(JsonElement node, string name) =>

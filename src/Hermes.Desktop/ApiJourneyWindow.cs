@@ -30,6 +30,9 @@ internal sealed class ApiJourneyWindow : Window
     private string activeRequest = "", activeTrace = "", inspectedDigest = "";
     private readonly TextBlock frontSide = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(6) };
     private readonly TextBlock backSide = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(6) };
+    private readonly Button showFields = new() { Content = "필드 연결 보기", IsEnabled = false };
+    private readonly StackPanel fieldRows = new() { Margin = new Thickness(10) };
+    private ApiFieldMapReport? openedFields;
     private readonly Button downstreamCheck = new() { Content = "선택한 외부 API 요청을 계약과 비교…", IsEnabled = false };
 
     internal ApiJourneyWindow()
@@ -42,7 +45,7 @@ internal sealed class ApiJourneyWindow : Window
             TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold });
         var selectors = new WrapPanel { Margin = new Thickness(0, 8, 0, 4) };
         Selectors(selectors, "요청 ID", request); Selectors(selectors, "추적 ID(선택)", trace);
-        selectors.Children.Add(check); selectors.Children.Add(clear);
+        selectors.Children.Add(check); selectors.Children.Add(showFields); selectors.Children.Add(clear);
         var sample = new Button { Content = "합성 예시" }; selectors.Children.Add(sample);
         var import = new Button { Content = "로컬 추적 JSON 열기…" }; selectors.Children.Add(import);
         top.Children.Add(selectors);
@@ -60,6 +63,8 @@ internal sealed class ApiJourneyWindow : Window
         DockPanel.SetDock(downstreamCheck, Dock.Top); detailDock.Children.Add(downstreamCheck);
         detailDock.Children.Add(detail);
         tabs.Items.Add(new TabItem { Header = "선택 단계 상세", Content = detailDock });
+        tabs.Items.Add(new TabItem { Header = "필드 연결", Content = new ScrollViewer { Content = fieldRows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } });
+        showFields.Click += (_, _) => ShowFieldMap();
         downstreamCheck.Click += (_, _) =>
         {
             var handoff = DownstreamInspector();
@@ -90,7 +95,7 @@ internal sealed class ApiJourneyWindow : Window
     }
     private void Reset()
     {
-        input.Clear(); request.Clear(); trace.Clear(); rows.Children.Clear(); actions.Children.Clear(); ClearDetail(); headline.Text = notes.Text = ""; last = null; inspectedDigest = ""; tabs.SelectedIndex = 0;
+        input.Clear(); request.Clear(); trace.Clear(); rows.Children.Clear(); actions.Children.Clear(); ClearDetail(); fieldRows.Children.Clear(); openedFields = null; showFields.IsEnabled = false; headline.Text = notes.Text = ""; last = null; inspectedDigest = ""; tabs.SelectedIndex = 0;
     }
     private void Import()
     {
@@ -121,14 +126,14 @@ internal sealed class ApiJourneyWindow : Window
     }
     private void ShowImportFailure(string message)
     {
-        rows.Children.Clear(); actions.Children.Clear(); ClearDetail(); headline.Text = "파일을 가져오지 못했습니다."; notes.Text = message; last = null; tabs.SelectedIndex = 1;
+        rows.Children.Clear(); actions.Children.Clear(); ClearDetail(); fieldRows.Children.Clear(); openedFields = null; showFields.IsEnabled = false; headline.Text = "파일을 가져오지 못했습니다."; notes.Text = message; last = null; tabs.SelectedIndex = 1;
     }
     private void Run(int? selectedAction = null)
     {
         activeRequest = request.Text; activeTrace = trace.Text; activeAction = selectedAction;
         inspectedDigest = CaptureDigest();
         last = ApiJourney.Build(input.Text, activeRequest, activeTrace, activeAction);
-        rows.Children.Clear();
+        rows.Children.Clear(); fieldRows.Children.Clear(); openedFields = null; showFields.IsEnabled = last.MatchingEvents > 0;
         headline.Text = $"연결된 이벤트 {last.MatchingEvents}개 · 제외 {last.IgnoredEvents}개 · 잘못된 이벤트 {last.InvalidEvents}개";
         notes.Text = string.Join("\n", last.Notices);
         ClearDetail(); actions.Children.Clear();
@@ -202,6 +207,69 @@ internal sealed class ApiJourneyWindow : Window
         return new Border { Margin = new Thickness(0, 2, 0, 3), CornerRadius = new CornerRadius(5), BorderThickness = new Thickness(1),
             BorderBrush = new SolidColorBrush(Color.FromArgb(85,120,125,140)), Child = panel };
     }
+    private void ShowFieldMap()
+    {
+        if (last is not { MatchingEvents: > 0 } report || inspectedDigest != CaptureDigest())
+        { notes.Text = "추적 입력이 달라졌습니다. 먼저 흐름을 다시 확인하세요."; tabs.SelectedIndex = 1; return; }
+        var attempt = activeRow?.Attempt ?? report.Rows.First().Attempt;
+        var map = ApiJourney.BuildFieldMap(input.Text, attempt, activeRequest, activeTrace, activeAction);
+        openedFields = map;
+        fieldRows.Children.Clear();
+        fieldRows.Children.Add(new TextBlock { Text = $"시도 {attempt} · 외부 API HTTP {map.DownstreamHttpStatus?.ToString() ?? "-"} · 업무 코드 {map.DownstreamBusinessCode}",
+            TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 8) });
+        fieldRows.Children.Add(new TextBlock { Text = string.Join("\n", map.Notes), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,0,0,8) });
+        var titles = new Grid();
+        FieldColumns(titles);
+        FieldTitle(titles, 0, "프런트엔드 입력");
+        FieldTitle(titles, 2, "백엔드 바인딩 · 출처");
+        FieldTitle(titles, 4, "외부 API로 보낸 JSON");
+        fieldRows.Children.Add(titles);
+        foreach (var row in map.Rows)
+        {
+            var grid = new Grid { Margin = new Thickness(0, 3, 0, 3) };
+            FieldColumns(grid);
+            FieldCell(grid, 0, row.Frontend, "");
+            FieldCell(grid, 2, row.Backend, row.Connected ? row.BackendSource + "\n" + row.MappingEvidence : "");
+            FieldCell(grid, 4, row.Downstream, "");
+            if (row.Connected)
+            {
+                AddArrow(grid, 1, row.Frontend?.Status == "관측" && row.Backend?.Status == "관측");
+                AddArrow(grid, 3, row.Backend?.Status == "관측" && row.Downstream?.Status == "관측");
+            }
+            fieldRows.Children.Add(grid);
+        }
+        tabs.SelectedIndex = 3;
+    }
+    private static void FieldColumns(Grid grid)
+    {
+        for (var i = 0; i < 5; i++)
+            grid.ColumnDefinitions.Add(i % 2 == 0 ? new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) } :
+                new ColumnDefinition { Width = new GridLength(34) });
+    }
+    private static void FieldTitle(Grid grid, int column, string title)
+    {
+        var label = new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(6) };
+        Grid.SetColumn(label, column); grid.Children.Add(label);
+    }
+    private static void FieldCell(Grid grid, int column, ApiFieldNode? field, string extra)
+    {
+        if (field == null) return;
+        var text = new TextBlock { Text = field.Path + "\n" + field.Type + " · " + field.Status +
+                (extra.Length > 0 ? "\n" + extra : ""), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(7) };
+        var edge = new Border { CornerRadius = new CornerRadius(5), BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(90,120,125,140)), Child = text };
+        Grid.SetColumn(edge, column); grid.Children.Add(edge);
+    }
+    private static void AddArrow(Grid grid, int column, bool endpointsObserved)
+    {
+        var arrow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+        var color = endpointsObserved ? Brushes.DodgerBlue : Brushes.DarkGoldenrod;
+        arrow.ToolTip = endpointsObserved ? "명시적 연결 기록 · 양쪽에서 관측" : "명시적 연결 기록 · 양쪽 모두 관측되지는 않음";
+        if (endpointsObserved) arrow.Children.Add(new Rectangle { Width = 12, Height = 2, Fill = color, VerticalAlignment = VerticalAlignment.Center });
+        else for (int index = 0; index < 3; index++) arrow.Children.Add(new Rectangle { Width = 3, Height = 2, Margin = new Thickness(0,0,1,0), Fill = color, VerticalAlignment = VerticalAlignment.Center });
+        arrow.Children.Add(new TextBlock { Text = "›", FontSize = 22, Foreground = color, FontWeight = FontWeights.Bold });
+        Grid.SetColumn(arrow, column); grid.Children.Add(arrow);
+    }
     private static string Side(string label, ApiJourneyRow? row) => label + "\n" +
         (row is { Observation: "관측" } ? row.StageStatus + " · HTTP " + (row.HttpStatus?.ToString() ?? "-") + " · 업무 코드 " + row.BusinessCode +
             "\n" + row.Metadata + "\n" + row.PathShape : "미관측 또는 중복 기록");
@@ -241,10 +309,15 @@ internal sealed class ApiJourneyWindow : Window
             throw new IOException("Native stage click did not show the exact redacted observed field delta.");
         using (var closeAfterProof = new OwnedInspectorProof(DownstreamInspector()))
             closeAfterProof.Inspector.VerifySeededDownstream();
+        showFields.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (tabs.SelectedIndex != 3 || openedFields == null || openedFields.Rows.Count(r => r.Connected) != 1 ||
+            openedFields.Rows.Single(r => r.Connected) is not { Frontend.Path: "$.documentId", Backend.Path: "$.documentId", Downstream.Path: "$.contentId" } ||
+            !openedFields.Rows.Any(r => !r.Connected && r.Backend?.Path == "$.legacy"))
+            throw new IOException("Native visual field graph did not preserve the observed mapping and isolated field.");
         clear.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        if (input.Text.Length != 0 || rows.Children.Count != 0 || actions.Children.Count != 0 || detail.Text.Length != 0 || last != null || tabs.SelectedIndex != 0)
+        if (input.Text.Length != 0 || rows.Children.Count != 0 || actions.Children.Count != 0 || detail.Text.Length != 0 || fieldRows.Children.Count != 0 || last != null || tabs.SelectedIndex != 0)
             throw new IOException("Offline journey Clear retained a trace.");
-        File.WriteAllText(path, "WPF API Checker: recorded action click, six arrows, clicked hop input/output delta, downstream HTTP/business separation, missing stage, cleared unsaved trace.");
+        File.WriteAllText(path, "WPF API Checker: recorded action click, six arrows, clicked hop input/output delta, explicit visual field links, downstream HTTP/business separation, missing stage, cleared unsaved trace.");
     }
     private sealed class OwnedInspectorProof : IDisposable
     {
@@ -255,10 +328,12 @@ internal sealed class ApiJourneyWindow : Window
     }
     internal const string Sample = """
         {"version":1,"events":[
-          {"requestId":"synthetic-one","stage":"frontend-send","source":"frontend","actionId":"synthetic-click-a","actionKind":"submit","at":"2026-12-12T09:00:00.010Z","clockId":"demo-clock","uri":"/api/v1/orders/secret-slug?token=private-not-shown","body":{"name":"value-hidden","apiKey":"secret-hidden"}},
+          {"requestId":"synthetic-one","stage":"frontend-send","source":"frontend","actionId":"synthetic-click-a","actionKind":"submit","at":"2026-12-12T09:00:00.010Z","clockId":"demo-clock","uri":"/api/v1/orders/secret-slug?token=private-not-shown","body":{"documentId":"incoming-private-id","apiKey":"secret-hidden"}},
           {"requestId":"synthetic-one","stage":"backend-receive","source":"backend","at":"2026-12-12T09:00:00.040Z","clockId":"demo-clock","status":"ok","body":{"legacy":"removed from observed sent shape","documentId":"incoming-private-id","count":"10"}},
           {"requestId":"synthetic-one","stage":"downstream-send","source":"backend","at":"2026-12-12T09:00:00.070Z","clockId":"demo-clock","uri":"/api/v1/validate","method":"POST","contentType":"application/json; charset=utf-8","parameterSource":"json-body","body":{"count":10,"contentId":"outbound-private-id"}},
           {"requestId":"synthetic-one","stage":"downstream-response","source":"backend","at":"2026-12-12T09:00:00.240Z","clockId":"demo-clock","httpStatus":400,"businessCode":300,"status":"error","errorKind":"business","body":{"code":300}}
+        ],"fieldMappings":[
+          {"requestId":"synthetic-one","attempt":1,"frontendPointer":"/documentId","backendPointer":"/documentId","backendSource":"json-body","downstreamPointer":"/contentId","evidence":"code-location","codeLocation":{"file":"src/SubmissionService.java","line":42}}
         ]}
         """;
 }

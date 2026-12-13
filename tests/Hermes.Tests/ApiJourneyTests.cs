@@ -150,5 +150,45 @@ internal static class ApiJourneyTests
         var nonbody = ApiJourney.GetDownstreamContractCapture("{\"version\":1,\"events\":["+
             mappedEvents.Replace("\"parameterSource\":\"json-body\"","\"parameterSource\":\"query\"")+"]}", 1, selectedAction:1);
         check(nonbody==null, "captured query parameters cannot silently be tested against a JSON-body contract");
+        const string fieldSeed = """
+          {"version":1,"events":[
+            {"requestId":"r","attempt":1,"source":"frontend","stage":"frontend-send","actionId":"clicked","body":{"documentId":"same-value-never-infer","loose":"same-value-never-infer","authorization":"SECRET-VALUE"}},
+            {"requestId":"r","attempt":1,"source":"backend","stage":"backend-receive","body":{"arg":{"documentId":12},"loose":"same-value-never-infer"}},
+            {"requestId":"r","attempt":1,"source":"backend","stage":"downstream-send","body":{"contentId":12,"loose":"same-value-never-infer"}},
+            {"requestId":"r","attempt":1,"source":"backend","stage":"downstream-response","httpStatus":400,"businessCode":300},
+            {"requestId":"other","attempt":1,"source":"backend","stage":"downstream-send","body":{"privateOther":true}}
+          ],"fieldMappings":[
+            {"requestId":"r","attempt":1,"frontendPointer":"/documentId","backendPointer":"/arg/documentId","backendSource":"json-body","downstreamPointer":"/contentId","evidence":"code-location","codeLocation":{"file":"controllers/SubmissionHandler.java","line":42}},
+            {"requestId":"other","attempt":1,"frontendPointer":"/loose","backendPointer":"/loose","backendSource":"json-body","downstreamPointer":"/privateOther","evidence":"recorded-binding"},
+            {"requestId":"r","attempt":2,"frontendPointer":"/loose","backendPointer":"/loose","backendSource":"json-body","downstreamPointer":"/loose","evidence":"recorded-binding"},
+            {"requestId":"r","attempt":1,"frontendPointer":"/authorization","backendPointer":"/loose","backendSource":"json-body","downstreamPointer":"/loose","evidence":"recorded-binding"}
+          ]}
+          """;
+        var map = ApiJourney.BuildFieldMap(fieldSeed,1, selectedAction:1);
+        var linked = map.Rows.Single(row=>row.Connected);
+        check(linked.Frontend is { Path:"$.documentId", Type:"string", Status:"관측" } &&
+            linked.Backend is { Path:"$.arg.documentId", Type:"number", Status:"관측" } &&
+            linked.Downstream is { Path:"$.contentId", Type:"number", Status:"관측" } &&
+            linked.MappingEvidence.Contains("SubmissionHandler.java:42") && map.DownstreamHttpStatus==400 && map.DownstreamBusinessCode=="300",
+            "explicit field path links show captured input, binding source/code location, outgoing name/type and separate observed status");
+        check(map.Rows.Count(row=>!row.Connected && (row.Frontend?.Path=="$.loose" || row.Backend?.Path=="$.loose" || row.Downstream?.Path=="$.loose"))==3,
+            "equal values and equal names without evidence remain three isolated observations");
+        var fieldDisplay = JsonSerializer.Serialize(map);
+        check(!fieldDisplay.Contains("same-value-never-infer") && !fieldDisplay.Contains("SECRET-VALUE") &&
+            !fieldDisplay.Contains("privateOther") && !fieldDisplay.Contains("controllers"),
+            "field graph masks values, sensitive names, unrelated requests and full code paths");
+        var missingField = ApiJourney.BuildFieldMap(fieldSeed.Replace("\"contentId\":12,\"loose\"","\"replacement\":12,\"loose\""),1,selectedAction:1);
+        check(missingField.Rows.Single(row=>row.Connected).Downstream?.Status=="캡처 본문에 없음" && missingField.DownstreamHttpStatus==400,
+            "explicitly mapped but absent outgoing field is an observation, not inferred as 400 cause");
+        var queryField = ApiJourney.BuildFieldMap(fieldSeed.Replace("\"backendSource\":\"json-body\"","\"backendSource\":\"query\""),1, selectedAction:1);
+        check(queryField.Rows.Single(row=>row.Connected).Backend is { Type:"-", Status:"본문 밖 바인딩 · 실제 타입 미확인" },
+            "claimed query binding cannot appropriate a same-named JSON field type");
+        var unsafeCode = ApiJourney.BuildFieldMap(fieldSeed.Replace("controllers/SubmissionHandler.java","C:/private/SubmissionHandler.java"),1,selectedAction:1);
+        check(unsafeCode.Rows.All(row=>!row.Connected), "raw or unsafe code location does not authorize drawing a field edge");
+        var traceField = ApiJourney.BuildFieldMap(fieldSeed.Replace("\"frontendPointer\":\"/documentId\"","\"traceId\":\"abcdefabcdefabcdefabcdefabcdefab\",\"frontendPointer\":\"/documentId\""),1,selectedAction:1);
+        check(traceField.Rows.All(row=>!row.Connected), "explicit mapping with different trace ID cannot attach to request field");
+        var invalidAttempt = ApiJourney.BuildFieldMap(fieldSeed,2,selectedAction:1);
+        check(invalidAttempt.Rows.Count==0, "unanswered or different attempt stays isolated");
+
     }
 }
