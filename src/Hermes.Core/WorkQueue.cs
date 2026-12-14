@@ -76,6 +76,7 @@ public static class WorkQueue
     public static void Validate(IReadOnlyList<QueuedWork> items)
     {
         var byId = new Dictionary<string, QueuedWork>(StringComparer.Ordinal);
+        var unfinishedOutputs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var item in items)
         {
             var label = string.IsNullOrWhiteSpace(item.Id) ? item.Title : item.Id;
@@ -91,6 +92,19 @@ public static class WorkQueue
                 throw new HermesException($"작업 항목 '{item.Id}': kind는 artifact, evidence, answer 중 하나여야 합니다.");
             if (item.Kind == "artifact" && (item.Artifacts.Count == 0 || item.Artifacts.Any(a => string.IsNullOrWhiteSpace(a.Path))))
                 throw new HermesException($"작업 항목 '{item.Id}': artifact에는 artifacts에 산출물 path가 필요합니다.");
+            if (item.Kind == "artifact" && !item.Terminal)
+            {
+                foreach (var artifact in item.Artifacts)
+                {
+                    var path = artifact.Path.Replace('\\', '/');
+                    var normalized = string.Join('/', path.Split('/').Where(segment => segment.Length > 0 && segment != "."));
+                    if (normalized.Length == 0 || path.EndsWith('/'))
+                        throw new HermesException($"작업 항목 '{item.Id}': 폴더 대신 실제 결과 파일 하나를 산출물로 지정하세요.");
+                    if (unfinishedOutputs.TryGetValue(normalized, out var earlier) && earlier != item.Id)
+                        throw new HermesException($"작업 항목 '{earlier}'와 '{item.Id}'가 같은 결과 파일을 사용합니다. 완료 조건을 한 항목으로 합치세요.");
+                    unfinishedOutputs[normalized] = item.Id;
+                }
+            }
             if (item.Kind == "evidence" && string.IsNullOrWhiteSpace(item.ExpectedOutput))
                 throw new HermesException($"작업 항목 '{item.Id}': evidence에는 실제 검증 출력에서 확인할 expectedOutput이 필요합니다.");
         }

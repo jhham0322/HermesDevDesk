@@ -29,6 +29,7 @@ public sealed class UsageEntry
     public string Status { get; set; } = "started";
     public int? HttpStatus { get; set; }
     public int? Requests { get; set; }
+    public int? OriginalOutputTokens { get; set; }
     public int? RequestedOutputTokens { get; set; }
     public int? PayloadUtf8Bytes { get; set; }
     public int? AdvertisedTools { get; set; }

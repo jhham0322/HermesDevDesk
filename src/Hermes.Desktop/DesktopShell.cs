@@ -154,7 +154,22 @@ public partial class MainWindow
     {
         if (CurrentTask is not { } task) return;
         CompactResumeButton.IsEnabled = false;
-        try { await Guard(() => desk.ResumeCompactAsync(task)); }
+        try
+        {
+            if (desk.Engine == null || !desk.SubscriptionReady)
+            {
+                MessageBox.Show(this, "Ctrl+K에서 엔진 연결을 먼저 누르세요. 서버 재시작은 필요하지 않습니다.",
+                    "엔진 연결 필요", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            try { await desk.ResumeCompactAsync(task); }
+            catch (OperationReviewRequiredException ex) { ShowOperationReview(ex.ProcessId); }
+            catch (HermesException ex)
+            {
+                AppLog.Write(ex, "compact-resume");
+                MessageBox.Show(this, ConnectionErrors.Describe(ex), "재개 전에 확인할 내용", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+        }
         finally { CompactResumeButton.IsEnabled = true; Refresh(); }
     }
     private void UpdateShellState()

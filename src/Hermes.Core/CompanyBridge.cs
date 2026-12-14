@@ -115,7 +115,7 @@ public sealed class CompanyBridge : IAsyncDisposable
     }
     private void Emit(UsageEntry entry)
     {
-        if (entry.TurnId.Length == 0 && tasks.TryGetValue(entry.TaskId, out var context)) entry.TurnId = context.TurnId;
+        if (string.IsNullOrEmpty(entry.TurnId) && tasks.TryGetValue(entry.TaskId, out var context)) entry.TurnId = context.TurnId ?? "";
         Usage?.Invoke(JsonSerializer.Deserialize<UsageEntry>(JsonSerializer.Serialize(entry))!);
     }
     private UsageEntry StartEntry(string? id = null, TaskContext? context = null)
@@ -194,17 +194,16 @@ public sealed class CompanyBridge : IAsyncDisposable
             var payload = outbound.ToJsonString();
             entry.AdvertisedTools = (outbound["tools"] as JsonArray)?.Count ?? 0;
             entry.PayloadUtf8Bytes = Encoding.UTF8.GetByteCount(payload);
-            using var response = await TransientHttp.Send(http, () =>
+            var upstreamUri = settings.RequestUri(false, testLoopback);
+            HttpRequestMessage MakeRequest(string json)
             {
-                var request = Request(HttpMethod.Post, settings.RequestUri(false, testLoopback));
-                request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+                var request = Request(HttpMethod.Post, upstreamUri);
+                request.Content = new StringContent(json, Encoding.UTF8, "application/json");
                 return request;
-            }, () => entry.Requests = (entry.Requests ?? 0) + 1, linked.Token);
-            entry.HeadersMs = clock.ElapsedMilliseconds;
-            entry.HttpStatus = (int)response.StatusCode;
-            if (!response.IsSuccessStatusCode)
+            }
+            async Task<string> ReadRejection(HttpResponseMessage rejected)
             {
-                using var errorBody = await response.Content.ReadAsStreamAsync(linked.Token);
+                using var errorBody = await rejected.Content.ReadAsStreamAsync(linked.Token);
                 using var memory = new MemoryStream(); var buffer = new byte[8192];
                 while (memory.Length < 65536)
                 {
@@ -212,7 +211,37 @@ public sealed class CompanyBridge : IAsyncDisposable
                     if (length == 0) break;
                     memory.Write(buffer, 0, length);
                 }
-                var serverError = Safety.Redact(Encoding.UTF8.GetString(memory.ToArray()));
+                return Safety.Redact(Encoding.UTF8.GetString(memory.ToArray()));
+            }
+            using var first = await TransientHttp.Send(http, () => MakeRequest(payload),
+                () => entry.Requests = (entry.Requests ?? 0) + 1, linked.Token);
+            // The first HTTP 400 is a pre-generation rejection. No output, tool call
+            // or SSE frame has been delivered. Retry only this precise local case,
+            // once, changing only the output budget and never stripping inputs.
+            var rejection = first.IsSuccessStatusCode ? null : await ReadRejection(first);
+            var fitted = upstreamUri.IsLoopback && settings.IsChat && context?.StructuredWork == true &&
+                (int)first.StatusCode == 400 && rejection != null && entry.RequestedOutputTokens is int requested
+                ? ProviderErrors.SafeContextBudgetRetry(rejection, requested) : null;
+            async Task<HttpResponseMessage?> RetryOnce()
+            {
+                if (fitted is not int tokens) return null;
+                linked.Token.ThrowIfCancellationRequested();
+                outbound["max_tokens"] = tokens;
+                var adjusted = outbound.ToJsonString();
+                entry.OriginalOutputTokens = entry.RequestedOutputTokens;
+                entry.RequestedOutputTokens = tokens;
+                entry.PayloadUtf8Bytes = Encoding.UTF8.GetByteCount(adjusted);
+                using var retry = MakeRequest(adjusted);
+                entry.Requests = (entry.Requests ?? 0) + 1;
+                return await http.SendAsync(retry, HttpCompletionOption.ResponseHeadersRead, linked.Token);
+            }
+            using var retried = await RetryOnce();
+            var response = retried ?? first;
+            entry.HeadersMs = clock.ElapsedMilliseconds;
+            entry.HttpStatus = (int)response.StatusCode;
+            if (!response.IsSuccessStatusCode)
+            {
+                var serverError = retried == null ? rejection! : await ReadRejection(response);
                 entry.Status = "failed";
                 entry.Note = serverError.Length == 0 ? $"HTTP {(int)response.StatusCode} {response.ReasonPhrase}" : serverError;
                 if (ProviderErrors.IsContextLimitMessage(entry.Note))

@@ -13,6 +13,24 @@ public static class ProviderErrors
         value.Contains("request exceeds the context window", StringComparison.OrdinalIgnoreCase) ||
         value.Contains("prompt is too long", StringComparison.OrdinalIgnoreCase) && value.Contains("maximum context length", StringComparison.OrdinalIgnoreCase);
 
+    private static readonly Regex ContextBudgetPattern = new(
+        @"^request exceeds the context window:\s*prompt\s*\((\d{1,9}) tokens\)\s*\+\s*max tokens\s*\((\d{1,9})\)\s*exceeds the context\s*\((\d{1,9})\);\s*requests are never truncated\.\s*Send a smaller max_tokens\s*\(at most (\d{1,9}) here\)",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(75));
+
+    internal static int? SafeContextBudgetRetry(string error, int requested)
+    {
+        var m = ContextBudgetPattern.Match(ReadableMessage(error).Trim());
+        if (!m.Success) return null;
+        var prompt = long.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        var reported = long.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture);
+        var window = long.Parse(m.Groups[3].Value, System.Globalization.CultureInfo.InvariantCulture);
+        var maximum = long.Parse(m.Groups[4].Value, System.Globalization.CultureInfo.InvariantCulture);
+        if (prompt <= 0 || requested != reported || maximum > window - prompt ||
+            prompt >= window || prompt + reported <= window) return null;
+        var retry = Math.Min(4096, maximum - 64);
+        return retry >= 256 && retry < requested ? (int)retry : null;
+    }
+
     public static bool IsOutputLimitMessage(string value) =>
         value.Contains("[MODEL_OUTPUT_LIMIT]", StringComparison.OrdinalIgnoreCase) ||
         value.Contains(OutputLimitStatus, StringComparison.Ordinal) ||

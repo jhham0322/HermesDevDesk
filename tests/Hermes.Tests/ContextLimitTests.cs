@@ -36,5 +36,52 @@ internal static class ContextLimitTests
         desk.Handle(new("turn/completed",turn));
         check(!process.Active&&process.BlockKind=="response_context_limit"&&task.Status=="대화 길이 한도" && process.Decision==null && process.Items[0].State=="running","blocking context overflow does not enqueue another turn and preserves evidence");
         check(desk.Store.Load().Processes.Single().BlockKind=="response_context_limit","checkpoint saved with explicit context limit");
+
+        const string fitsAfterReduction = "request exceeds the context window: prompt (58058 tokens) + max tokens (8192) exceeds the context (65536); requests are never truncated. Send a smaller max_tokens (at most 7470 here), or start the server with --fit-max-tokens";
+        check(ProviderErrors.SafeContextBudgetRetry(fitsAfterReduction,8192)==4096, "exact reported rejection fits with 4096 output tokens");
+        check(ProviderErrors.SafeContextBudgetRetry(fitsAfterReduction,4096)==null &&
+            ProviderErrors.SafeContextBudgetRetry(fitsAfterReduction.Replace("58058","65537"),8192)==null &&
+            ProviderErrors.SafeContextBudgetRetry(fitsAfterReduction.Replace("7470","7479"),8192)==null,
+            "unsafe, inconsistent or already adjusted context claims are not retried");
+
+        var inbound = new List<(int tokens, string messages)>();
+        await using var fittingSource = new LoopbackHttp(async (request, wire, ct) =>
+        {
+            using var body = JsonDocument.Parse(request.Body);
+            inbound.Add((body.RootElement.GetProperty("max_tokens").GetInt32(),
+                body.RootElement.GetProperty("messages").GetRawText()));
+            var retry = inbound.Count == 2;
+            var value = retry
+                ? """{"id":"fixture","model":"fixture","choices":[{"message":{"role":"assistant","content":"FIT_OK"},"finish_reason":"stop"}]}"""
+                : JsonSerializer.Serialize(new { error = new { message = fitsAfterReduction } });
+            await LoopbackHttp.Reply(wire, retry ? 200 : 400, "application/json", value, ct);
+        });
+        await using var fittingBridge = new CompanyBridge(new(){Endpoint=fittingSource.BaseUri.AbsoluteUri+"v1/chat/completions",Deployment="fixture",Protocol=ProviderProtocol.GatewayChatCompletions,Authentication=ProviderAuth.None},new ProtectedKeyStore(Path.Combine(root,"fit-fixture-keys")),true);
+        fittingBridge.BeginTask(task.Id,"fixture",structuredWork:true);
+        fittingBridge.SetTurn(task.Id,task.TurnId!);
+        UsageEntry? fitted = null;
+        fittingBridge.Usage += e=>fitted=e;
+        using var fitRequest = new HttpRequestMessage(HttpMethod.Post,fittingBridge.TaskBaseUri(task.Id).AbsoluteUri.TrimEnd('/')+"/responses")
+        {Content = new StringContent("""{"model":"fixture","input":"SANITIZED_TASK_STAYS_EXACT"}""",System.Text.Encoding.UTF8,"application/json")};
+        fitRequest.Headers.Authorization=new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer",fittingBridge.Capability);
+        AppLog.Configure(Path.Combine(root,"fit-logs"));
+        HttpResponseMessage fitReply;
+        try { fitReply=await client.SendAsync(fitRequest); }
+        catch (Exception e) { Console.WriteLine($"FAKE upstream calls {inbound.Count}; bridge status {fitted?.Status} / {fitted?.Note}"); throw new IOException("Failed isolated HTTP reply", e); }
+        using var fitResponse=fitReply;
+        var output=await fitResponse.Content.ReadAsStringAsync();
+        check(fitResponse.IsSuccessStatusCode && output.Contains("FIT_OK") && inbound.Count==2 &&
+            inbound[0].tokens==8192 && inbound[1].tokens==4096 && inbound[0].messages==inbound[1].messages &&
+            fitted?.Requests==2 && fitted.OriginalOutputTokens==8192 && fitted.RequestedOutputTokens==4096,
+            "exact local structured-work rejection retries once, keeps all input, and returns the successful reply");
+
+        static QueuedWork Artifact(string id,string path) => new(){Id=id,Title=id,Acceptance="verify artifact",Artifacts=[new(){Path=path}]};
+        static bool RejectsPlan(params QueuedWork[] items)
+        {
+            try{WorkQueue.Validate(items);return false;}catch(HermesException){return true;}
+        }
+        check(RejectsPlan(Artifact("folder","src/")) &&
+              RejectsPlan(Artifact("one","src/tools/gpt_image.py"),Artifact("two",@"src\tools\GPT_Image.py")),
+              "directory and duplicated unfinished output are rejected before execution");
     }
 }
