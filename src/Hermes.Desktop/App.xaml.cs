@@ -63,6 +63,15 @@ public partial class App : Application
             { window.Show(); window.Dispatcher.BeginInvoke(async () => { try { await window.RunOwnedLocalSend(data); await window.ShutdownController(); Shutdown(0); } catch (Exception ex) { File.WriteAllText(Path.Combine(data, "wpf-error.txt"), ex.ToString()); await window.ShutdownController(); Shutdown(1); } }); }
             else
 #endif
+            if (e.Args.Contains("--compact-resume-ui") && OfficeAddinMonitor.FixtureRoot != null)
+            {
+                window.Show(); window.Dispatcher.BeginInvoke(async () =>
+                {
+                    try { window.CheckCompactResumeUi(data, e.Args.Contains("--reopen")); await window.ShutdownController(); Shutdown(0); }
+                    catch (Exception ex) { File.WriteAllText(Path.Combine(data,"compact-ui-error.txt"),ex.ToString()); await window.ShutdownController(); Shutdown(1); }
+                });
+            }
+            else
             if (e.Args.Contains("--compact-header-smoke") && OfficeAddinMonitor.FixtureRoot != null)
             { window.Show(); window.Dispatcher.BeginInvoke(async () => { try { await window.CheckCompactHeader(data); await window.ShutdownController(); Shutdown(0); } catch (Exception ex) { File.WriteAllText(Path.Combine(data, "compact-header-error.txt"), ex.ToString()); await window.ShutdownController(); Shutdown(1); } }); }
             else if (e.Args.Contains("--api-journey-smoke") && OfficeAddinMonitor.FixtureRoot != null)

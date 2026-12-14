@@ -35,11 +35,28 @@ public sealed partial class DeskController
             throw new HermesException("저장한 작업의 프로젝트·모델·권한·대화가 현재 설정과 다릅니다. 원래 작업과 연결을 확인하세요.");
     }
 
+    private static bool CompactState(TaskProcess p) =>
+        p.BlockKind == "response_context_limit" && p.State == "대화 길이 한도" ||
+        p.BlockKind.Length == 0 && p.State is ("종료됨" or "앱 종료로 중단됨" or "재개 대기");
+
+    public bool HasCompactResume(WorkItem task) => !task.Archived && !task.IsReview && !IsRunning(task) &&
+        !NeedsTerminalCheck(task) && State.Processes.LastOrDefault(p => p.TaskId == task.Id) is { } p &&
+        p.ContinuationEnabled && p.RequirePlan && !p.Active && p.ResumeIdentity.Length > 0 &&
+        CompactState(p) && p.Items.Any(i => !i.Terminal);
+
+    public Task ResumeCompactAsync(WorkItem task)
+    {
+        if (!HasCompactResume(task)) throw new HermesException("현재 대화에 재개할 작업이 없습니다.");
+        return StartAsync(task, "계속해", task.Model, true, effort: task.ReasoningEffort,
+            continueUntilComplete: true, requirePlan: true);
+    }
+
     private TaskProcess? SelectResume(WorkItem task, string prompt, string model, bool workMode, bool attached)
     {
         if (task.IsReview || !ContinueCue(prompt)) return null;
         var matching = State.Processes.Where(p => p.TaskId == task.Id && p.ContinuationEnabled &&
-            p.RequirePlan && p.State != "완료").ToList();
+            p.RequirePlan && p.State != "완료" &&
+            (p.ThreadId.Length == 0 || p.ThreadId == task.ThreadId)).ToList();
         if (!workMode && matching.Count == 0) return null;
         if (!workMode || attached)
             throw new HermesException("이전 작업을 이어가려면 작업 모드를 켜고 첨부 없이 ‘계속해’를 보내세요.");
@@ -47,7 +64,7 @@ public sealed partial class DeskController
             throw new HermesException("재개할 작업을 하나로 특정할 수 없습니다. 작업 목록에서 원래 요청을 확인하세요.");
         var p = matching.Single();
         CheckResumeOwner(task,p,model);
-        if (p.Active || p.BlockKind.Length != 0 || p.State is not ("종료됨" or "앱 종료로 중단됨" or "재개 대기") ||
+        if (p.Active || !CompactState(p) ||
             p.DailyQuotaResumeAt != null || p.DailyQuotaClaimedAt != null || p.PausedForBudget ||
             p.Budget.Reason(p,true,p.Updated).Length > 0 || p.NeedsPlan || p.Requirements.Count == 0 ||
             p.Requirements.Any(r => !r.Planned || r.HasPendingAttachments))
@@ -60,6 +77,60 @@ public sealed partial class DeskController
             throw new HermesException("실행 가능한 다음 항목이 없습니다. 작업 목록에서 선행 조건을 확인하세요.");
         CheckSavedProof(task,p);
         return p;
+    }
+
+    private readonly Dictionary<string, (long Used, long Window)> contextPressure = new(StringComparer.Ordinal);
+
+    internal static bool NearContextLimit(long used, long window) =>
+        window > 0 && used > 0 && used >= window - window / 5;
+
+    private void ObserveContextPressure(WorkItem task, JsonElement update)
+    {
+        var info = update.Property("tokenUsage");
+        if (ActiveProcess(task) is not { RequirePlan: true } ||
+            info?.Property("modelContextWindow") is not { ValueKind: JsonValueKind.Number } window ||
+            info?.Property("last")?.Property("totalTokens") is not { ValueKind: JsonValueKind.Number } used ||
+            !window.TryGetInt64(out var available) || !used.TryGetInt64(out var actual)) return;
+        contextPressure[task.Id] = (actual, available);
+    }
+
+    private void QueueCompactRestart(WorkItem task, TaskProcess process)
+    {
+        if (process.UserStopped || !HasCompactResume(task) || process.PausedForBudget ||
+            process.NeedsPlan || process.Requirements.Any(r => !r.Planned || r.HasPendingAttachments) ||
+            WorkQueue.Next(process) == null || process.Operations.Any(o =>
+                o.NeedsReview || !process.Items.Any(i => i.Id == o.ItemId && i.State == "verified"))) return;
+        var verified = process.Items.Count(i => i.State == "verified");
+        if (verified <= process.LastAutoCompactionVerified) return;
+        var thread = task.ThreadId;
+        var fingerprint = connectedFingerprint;
+        var engine = Engine;
+        if (engine == null || !SubscriptionReady || process.Budget.Reason(process, true, process.Updated).Length > 0) return;
+        dispatch(() => _ = RestartCompactAsync());
+        async Task RestartCompactAsync()
+        {
+            if (disposed || engine != Engine || task.ThreadId != thread || fingerprint != connectedFingerprint ||
+                process.UserStopped || !HasCompactResume(task) || verified <= process.LastAutoCompactionVerified ||
+                State.Processes.LastOrDefault(p => p.TaskId == task.Id) != process) return;
+            try
+            {
+                var selected = SelectResume(task, "계속해", task.Model, true, false);
+                if (selected != process) return;
+                _ = ResumePayload(process);
+                process.LastAutoCompactionVerified = verified;
+                Save();
+                await ResumeCompactAsync(task);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write(ex, "compact-context-restart");
+                if (!process.Active && CompactState(process))
+                {
+                    process.Detail = "자동 재개하지 않았습니다. " + ConnectionErrors.Describe(ex);
+                    task.Transcript.Add(TranscriptPresentation.Host("입력 필요", process.Detail)); Save();
+                }
+            }
+        }
     }
 
     private void CheckSavedProof(WorkItem task, TaskProcess process)

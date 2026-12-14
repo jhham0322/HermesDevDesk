@@ -150,6 +150,13 @@ public partial class MainWindow
     }
     private void Maximize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
+    private async void CompactResume_Click(object sender, RoutedEventArgs e)
+    {
+        if (CurrentTask is not { } task) return;
+        CompactResumeButton.IsEnabled = false;
+        try { await Guard(() => desk.ResumeCompactAsync(task)); }
+        finally { CompactResumeButton.IsEnabled = true; Refresh(); }
+    }
     private void UpdateShellState()
     {
         if (desk == null) return;
@@ -158,6 +165,8 @@ public partial class MainWindow
         browserEnable.IsChecked = CurrentProject?.BrowserEnabled == true;
         computerEnable.IsChecked = CurrentProject?.ComputerEnabled == true;
         StopButton.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+        CompactResumeButton.Visibility = CurrentTask != null && desk.HasCompactResume(CurrentTask)
+            ? Visibility.Visible : Visibility.Collapsed;
         RecheckButton.Visibility = CurrentTask != null && DeskController.NeedsTerminalCheck(CurrentTask)
             ? Visibility.Visible : Visibility.Collapsed;
 

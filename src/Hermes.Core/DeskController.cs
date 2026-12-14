@@ -533,6 +533,7 @@ public sealed partial class DeskController : IAsyncDisposable
         var saved = SelectResume(task,prompt,model,continueUntilComplete && requirePlan,
             (images?.Count ?? 0) + (files?.Count ?? 0) + (skills?.Count ?? 0) > 0);
         var checkpointInput = saved == null ? null : ResumePayload(saved);
+        var savedBlockKind = saved?.BlockKind;
         task.WritablePreference = writable;
         ComputerLifecycleEvent?.Invoke(task, "new-command");
         task.ReasoningEffort = effort ?? "";
@@ -630,12 +631,13 @@ public sealed partial class DeskController : IAsyncDisposable
                     CheckOAuthSession();
                     CheckResumeOwner(task,saved,model);
                     if (engine != Engine || string.IsNullOrWhiteSpace(thread) || State.Tasks.Any(t => t.ThreadId == thread) ||
-                        saved.BlockKind.Length != 0 || saved.Operations.Any(o => o.NeedsReview) ||
+                        saved.BlockKind != savedBlockKind || saved.Operations.Any(o => o.NeedsReview) ||
                         WorkQueue.Next(saved) == null || checkpointInput != ResumePayload(saved))
                         throw new HermesException("재개 요청 도중 대화 또는 작업표가 바뀌었습니다. 다시 확인하세요.");
                     CheckSavedProof(task,saved);
                 }
                 task.ThreadId = thread;
+                if (fresh) contextPressure.Remove(task.Id);
                 loadedThreads.Add(task.ThreadId);
                 task.ThreadLearningVersion = textOnly ? 0 : 2;
                 task.ThreadWritable = writable;
@@ -649,6 +651,7 @@ public sealed partial class DeskController : IAsyncDisposable
                 }
                 if (saved != null)
                 {
+                    saved.BlockKind = "";
                     var next = WorkQueue.Next(saved)!;
                     StartQueueItem(task,saved,next);
                     saved.Detail = $"검증 완료 {saved.Items.Count(i => i.State == "verified")}개 · 다음 항목: {next.Id} / {next.Title}";
@@ -812,6 +815,7 @@ public sealed partial class DeskController : IAsyncDisposable
                 { if (Engine != null) _ = InterruptStoppedTurnAsync(task, startingTurn); break; }
                 task.TurnId = startingTurn; company?.SetTurn(task.Id, task.TurnId); task.Status = "실행 중"; break;
             case "thread/tokenUsage/updated":
+                ObserveContextPressure(task, p);
                 if (company == null) UsageLedger.RecordThreadUpdate(State, task, p);
                 break;
             case "turn/completed":

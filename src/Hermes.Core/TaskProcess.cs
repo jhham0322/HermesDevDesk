@@ -46,6 +46,7 @@ public sealed class TaskProcess
     public long ToolExecutionMs { get; set; }
     public long AutomaticWaitMs { get; set; }
     public bool PausedForBudget { get; set; }
+    public int LastAutoCompactionVerified { get; set; } = -1;
     public int OutputLimitContinuations { get; set; }
     public string OutputContinuationTail { get; set; } = "";
     public int ConsecutiveFailures { get; set; }

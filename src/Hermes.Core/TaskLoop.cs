@@ -167,6 +167,8 @@ public sealed partial class DeskController
             if (!task.Transcript.Any(e => e.TurnId == turn.Text("id") && ProviderErrors.IsContextLimitMessage(e.Text)))
                 task.Transcript.Add(TranscriptPresentation.Host("입력 필요", "[MODEL_CONTEXT_LIMIT] " + ProviderErrors.ContextLimitStatus, turn.Text("id")));
             Save();
+            contextPressure.Remove(task.Id);
+            QueueCompactRestart(task, process);
             return;
         }
         if (process.BlockKind == "response_output_limit")
@@ -230,6 +232,20 @@ public sealed partial class DeskController
             ? process.StagnantRounds + 1 : 0;
         process.LastProgressDigest = digest;
         if (PauseAtBoundary(task, process)) return;
+        if (status == "completed" && process.RequirePlan && !process.NeedsPlan &&
+            process.Items.Any(i => !i.Terminal) && process.Requirements.All(r => r.Planned && !r.HasPendingAttachments) &&
+            !process.Operations.Any(o => o.NeedsReview || !process.Items.Any(i => i.Id == o.ItemId && i.State == "verified")) &&
+            process.Items.Count(i => i.State == "verified") > process.LastAutoCompactionVerified &&
+            (contextPressure.TryGetValue(task.Id, out var pressure) && NearContextLimit(pressure.Used, pressure.Window)))
+        {
+            process.Decision = null;
+            process.Checkpoint = WorkQueue.Summary(process);
+            EndProcess(task, "재개 대기", "대화 길이 한도에 가까워져 남은 작업으로 문맥을 줄입니다.");
+            task.Status = "재개 대기";
+            Save();
+            QueueCompactRestart(task, process);
+            return;
+        }
         task.Transcript.Add(TranscriptPresentation.Host("중간보고", $"완료한 일: {process.ToolCalls}회 도구 시작, {task.ChangedFiles.Count}개 파일 변경 관측.\n남은 일: 완료 검증 보고 미접수.\n다음 행동: 미완료 범위만 이어서 실행. 라운드 {process.Round}/{process.Budget.MaxRounds}", turn.Text("id")));
         process.Decision = null;
         process.ConsecutiveFailures = status == "completed" ? 0 : process.ConsecutiveFailures + 1;

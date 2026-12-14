@@ -4,7 +4,7 @@ using Hermes.Core;
 
 internal static class CompactRestartTests
 {
-    internal static async Task Run(string root, string exe)
+    internal static async Task Run(string root, string exe, bool contextOverflow = false, bool automatic = false, bool proactive = false)
     {
         const string original = "SCOPE_FIXTURE: write FIRST_OK to first.txt once, then SECOND_OK to second.txt once.";
         const string model = "resume-model";
@@ -134,8 +134,36 @@ internal static class CompactRestartTests
             p.Operations.Add(unknown);await Reject("다시 실행");p.Operations.Remove(unknown);
             File.WriteAllText(first,"FIRST_OK changed\n");await Reject("근거가 달라졌습니다");
             File.WriteAllLines(first,["FIRST_OK"]);
-            await Resume();
+            if (automatic)
+            {
+                task.Status=p.State="실행 중"; task.TurnId="fixture-tail";
+                if (proactive)
+                {
+                    desk.Handle(new("thread/tokenUsage/updated",JsonSerializer.SerializeToElement(new
+                    {threadId=task.ThreadId,turnId=task.TurnId,tokenUsage=new{modelContextWindow=65536,last=new{totalTokens=55000}}})));
+                }
+                var terminal=JsonSerializer.SerializeToElement(new{threadId=task.ThreadId,turn=new
+                {id=task.TurnId,status=proactive?"completed":"failed",error=proactive?null:new{message="request exceeds the context window"}}});
+                desk.Handle(new("turn/completed",terminal));
+                desk.Handle(new("turn/completed",terminal));
+                Check(desk.HasCompactResume(task) && requests==4,"context pressure or exhaustion persisted before fresh admission");
+                var deadline=DateTime.UtcNow.AddSeconds(10);
+                while (!p.Active && DateTime.UtcNow < deadline)
+                { if(dispatch.TryDequeue(out var action)) action(); else await Task.Delay(10); }
+                Check(p.Active && p.LastAutoCompactionVerified==1,"same checkpoint claimed automatically once");
+            }
+            else if (contextOverflow)
+            {
+                p.BlockKind="response_context_limit"; p.State="대화 길이 한도"; task.Status=p.State; desk.Save();
+                Check(desk.HasCompactResume(task), "existing overflow checkpoint exposes same-room resume");
+                var older = new TaskProcess { TaskId=task.Id, ThreadId="stale-engine-thread", RequirePlan=true, ContinuationEnabled=true, State=p.State, BlockKind=p.BlockKind };
+                desk.State.Processes.Insert(0,older);
+                await desk.ResumeCompactAsync(task);
+                desk.State.Processes.Remove(older); desk.Save();
+            }
+            else await Resume();
             await Until(desk,"완료");
+            Check(!desk.HasCompactResume(task), "resume is hidden after verified completion");
             Check(requests==7 && task.ThreadId!=thread && p.ThreadId==task.ThreadId && p.Id==processId &&
                 task.Status=="완료" && p.Requirements.Count==1 && p.Items.All(i=>i.State=="verified") &&
                 p.Items[0].ArtifactDigest==firstProof && p.Items[1].ArtifactDigest==WorkQueue.CheckArtifacts(root,p.Items[1]) &&

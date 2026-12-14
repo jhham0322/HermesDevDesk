@@ -7,6 +7,7 @@ internal static class ContextLimitTests
 {
     internal static async Task Run(string root, Action<bool,string> check)
     {
+        check(DeskController.NearContextLimit(800,1000) && !DeskController.NearContextLimit(799,1000) && !DeskController.NearContextLimit(800,0), "automatic compaction requires real pressure and a known provider window");
         const string provider = "request exceeds the context window: prompt (69920 tokens) + max tokens (8192) exceeds the context (65536)";
         check(ProviderErrors.IsContextLimitMessage(provider) && !ProviderErrors.IsContextLimitMessage("network timeout"),"exact provider input-context failure is recognized, not generic failures");
         var port = new LoopbackHttp(async (request, stream, ct) =>

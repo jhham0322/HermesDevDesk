@@ -9,6 +9,41 @@ using Hermes.Core;
 namespace Hermes.Desktop;
 public partial class MainWindow
 {
+    internal void CheckCompactResumeUi(string data, bool reopen)
+    {
+        if (!reopen)
+        {
+            var project = desk.Register(data);
+            var task = desk.NewTask(project, "resume UI fixture");
+            task.ThreadId = "context-resume-owned-fixture";
+            task.Status = "대화 길이 한도";
+            desk.State.Processes.Add(new TaskProcess
+            {
+                TaskId = task.Id, ThreadId = task.ThreadId, ResumeIdentity = "visibility-fixture",
+                State = task.Status, BlockKind = "response_context_limit",
+                RequirePlan = true, ContinuationEnabled = true, Items = [new() { Id = "next", State = "pending" }]
+            });
+            desk.Save();
+        }
+        var selected = desk.State.Tasks.Single(t => t.Title == "resume UI fixture");
+        SelectTask(selected);
+        UpdateShellState(); UpdateLayout();
+        if (CompactResumeButton.Visibility != Visibility.Visible || !CompactResumeButton.IsEnabled ||
+            !Equals(CompactResumeButton.Content, "재개하기"))
+            throw new IOException("Resume button not visible on the interrupted conversation.");
+        var process = desk.State.Processes.Single(p => p.TaskId == selected.Id);
+        process.State = "완료"; process.BlockKind = ""; process.Items[0].State = "verified";
+        UpdateShellState(); UpdateLayout();
+        if (CompactResumeButton.Visibility != Visibility.Collapsed)
+            throw new IOException("Resume button should be hidden for completed work.");
+        if (!reopen)
+        {
+            process.State = "대화 길이 한도"; process.BlockKind = "response_context_limit"; process.Items[0].State = "pending";
+        }
+        desk.Save();
+        File.WriteAllText(Path.Combine(data,reopen?"compact-ui-reopen.pass":"compact-ui-first.pass"),"WPF button visible for overflow, hidden for complete");
+    }
+
     internal async Task RunResponseRecoveryUiChecks(string data,string fixture,bool restart)
     {
         var checks=new List<string>();void Check(bool ok,string label){if(!ok)throw new IOException(label);checks.Add(label);}

@@ -73,6 +73,12 @@ public sealed partial class DeskController
         var p = State.Processes.Single(x => x.Id == id);
         var task = State.Tasks.Single(t => t.Id == p.TaskId);
         if (p.ThreadId.Length > 0 && p.ThreadId != task.ThreadId) throw new HermesException("현재 대화가 다른 요청으로 바뀌었습니다. 이전 체크포인트를 새 요청의 실행 상태에 덮어쓰지 않습니다.");
+        if (p.BlockKind == "response_context_limit")
+        {
+            if (!userConfirmed) throw new HermesException("대화 길이 한도 이후에는 저장된 작업을 명시적으로 재개하세요.");
+            await ResumeCompactAsync(task);
+            return;
+        }
         if (!p.ContinuationEnabled || p.Active || p.State == "완료" || IsRunning(task) || NeedsTerminalCheck(task)) throw new HermesException("재개할 미완료 체크포인트를 선택하세요.");
         if (p.Operations.Any(o => o.NeedsReview)) throw new OperationReviewRequiredException(p.Id, OperationReviewSummary(p));
         if ((p.UserStopped || p.BlockKind.Length > 0) && !userConfirmed) throw new HermesException("사용자 정지·외부 제한·승인 조건이 해결됐는지 확인한 뒤 명시적으로 재개하세요.");

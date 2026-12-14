@@ -140,7 +140,7 @@ if (args.Contains("--resume-only"))
 }
 var baseDir = Path.Combine(Environment.CurrentDirectory, "artifacts", "test-scratch", "Hermes-tests-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(baseDir);
 if (args.Contains("--terminal-engine")) { await CompanyEngineTests.Run(baseDir, args[Array.IndexOf(args, "--codex") + 1], Path.Combine(baseDir,"result.json"));return; }
-if (args.Contains("--compact-restart-engine")) { await CompactRestartTests.Run(baseDir, args[Array.IndexOf(args, "--codex") + 1]);return; }
+if (args.Contains("--compact-restart-engine")) { await CompactRestartTests.Run(baseDir, args[Array.IndexOf(args, "--codex") + 1], args.Contains("--overflow-checkpoint"), args.Contains("--auto-compact"), args.Contains("--proactive"));return; }
 if (args.Contains("--terminal-checks")) { await TerminalChecks.Run(baseDir);return; }
 if (args.Contains("--project-source-text-only")) { await ProjectSourceTextTests.Run(Path.Combine(baseDir,"source-text"),(ok,label)=>{if(!ok)throw new IOException(label);Console.WriteLine("PASS: "+label);}); return; }
 if (args.Contains("--work-history-compaction-only")) { await WorkHistoryCompactionTests.Run(Path.Combine(baseDir,"work-history-compaction"),(ok,label)=>{if(!ok)throw new IOException(label);Console.WriteLine("PASS: "+label);}); return; }
