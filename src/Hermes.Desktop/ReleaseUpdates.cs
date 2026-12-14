@@ -301,6 +301,12 @@ public partial class MainWindow
         try { opt.IsChecked=AutoInstallOptedIn(); } catch(IOException ex) { description.Text=ConnectionErrors.Describe(ex); }
         opt.Click+=(_,_)=>{try { SaveAutoInstallOptIn(opt.IsChecked==true); }catch(IOException ex){description.Text=ConnectionErrors.Describe(ex);opt.IsChecked=false;}};
         content.Children.Add(opt);
+        var installNow=new Button { Content="설치 시작", IsEnabled=CanRequestOneClick && releaseUpdater?.HasPublisherPin==true && releaseOffer?.SignedAssetsPublished==true, Margin=new Thickness(0,5,0,0) };
+        installNow.Click+=(_,_)=>{
+            modal.Close();
+            if(oneClickVersion==null)OneClickUpdate_Click(this,new RoutedEventArgs());
+        };
+        content.Children.Add(installNow);
         var open=new Button { Content="공식 릴리스 페이지 열기", IsEnabled=releaseOffer!=null };
         open.Click+=(_,_)=>{ if (releaseOffer is { } offer) Process.Start(new ProcessStartInfo(ReleaseUpdater.ReleasePage(offer.Version).AbsoluteUri){UseShellExecute=true}); };
         content.Children.Add(open);

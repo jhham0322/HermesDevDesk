@@ -104,9 +104,10 @@ internal static class CompactRestartTests
         {
             var p=desk.Processes.Single();
             var task=desk.State.Tasks.Single(t=>t.Id==taskId);
-            await desk.ConnectAsync(exe,root);
+            if (contextOverflow) await desk.ConnectLocalEngineForCompactResumeAsync(task, exe);
+            else await desk.ConnectAsync(exe,root);
             while (dispatch.TryDequeue(out var action)) action();
-            Check(requests==4 && p.Id==processId && task.ThreadId==thread && p.State=="재개 대기" &&
+            Check(requests==4 && p.Id==processId && task.ThreadId==thread && (p.State=="재개 대기" || (contextOverflow && desk.HasCompactResume(task))) &&
                 p.Items[0].ArtifactDigest==firstProof && desk.State.Desktop.Drafts[taskId]=="draft-keep",
                 "StateStore reopen and reconnect retain task, proof and draft without automatic dispatch");
             Task Resume(bool work=true) => desk.StartAsync(task,"계속해",model,true,continueUntilComplete:work,requirePlan:work,textOnly:!work);
@@ -119,6 +120,17 @@ internal static class CompactRestartTests
                         !File.Exists(second) && task.ThreadId==thread, "blocked before model call: "+expected);
                 }
             }
+            Check(desk.CompactResumeBlockReason(task) == null, "one-click preflight accepts the saved valid checkpoint");
+            var expectedPath = p.Items[1].Artifacts[0].Path;
+            p.Items[1].Artifacts[0].Path = "src/";
+            Check(desk.CompactResumeBlockReason(task)?.Contains("작업표") == true &&
+                p.Items[1].Artifacts[0].Path == "src/" && requests == 4,
+                "legacy plan with directory is diagnosed read-only without a provider request");
+            p.Items[1].Artifacts[0].Path = expectedPath;
+            p.Operations.Add(new OperationReceipt { State="completed", ItemId=p.Items[1].Id });
+            Check(desk.CompactResumeBlockReason(task)?.Contains("완료가 검증되지 않은") == true && requests == 4,
+                "one-click preflight does not replay an unverified earlier operation");
+            p.Operations.RemoveAt(p.Operations.Count-1);
             await Reject("작업 모드",false);
             task.ProviderFingerprint+="other";await Reject("프로젝트·모델");task.ProviderFingerprint=desk.State.Provider.Fingerprint;
             var connectionId=task.ModelConnectionId;

@@ -271,12 +271,13 @@ public sealed partial class DeskController : IAsyncDisposable
         project.ParentProjectId = source.Id; project.WorktreeBranch = created.Branch; project.BaseCommit = created.Commit;
         var task = NewTask(project, title); Save(); return (project, task);
     }
-    public async Task ConnectAsync(string exe, string cwd, CancellationToken cancellation = default, bool prepareLocalModel = false)
+    public async Task ConnectAsync(string exe, string cwd, CancellationToken cancellation = default, bool prepareLocalModel = false,
+        bool restoreOtherWork = true)
     {
         if (connecting) throw new HermesException("이미 연결 중입니다.");
-        connecting = true; try { await ConnectCoreAsync(exe, cwd, cancellation, prepareLocalModel); } finally { connecting = false; }
+        connecting = true; try { await ConnectCoreAsync(exe, cwd, cancellation, prepareLocalModel, restoreOtherWork); } finally { connecting = false; }
     }
-    private async Task ConnectCoreAsync(string exe, string cwd, CancellationToken cancellation, bool prepareLocalModel)
+    private async Task ConnectCoreAsync(string exe, string cwd, CancellationToken cancellation, bool prepareLocalModel, bool restoreOtherWork)
     {
         ComputerStopRequested?.Invoke(null);
         var previousEngine = Engine; Engine = null;
@@ -358,7 +359,7 @@ public sealed partial class DeskController : IAsyncDisposable
                 if (providerAccount.Property("requiresOpenaiAuth") is { ValueKind: JsonValueKind.True }) throw new HermesException("회사 provider가 외부 OpenAI 인증을 요구해 차단했습니다.");
                 Models.Clear(); ModelEfforts.Clear(); Models.Add(State.Provider.Deployment); Models.AddRange(SavedModels.Where(m => !Models.Contains(m))); Models.AddRange(savedModels.Where(m => !Models.Contains(m))); company.SetAvailableModels(Models); SubscriptionReady = true; connectedFingerprint = State.Provider.Fingerprint;
                 AccountStatus = "회사 API 전용 연결 · 실제 인증/배포 검증은 첫 서버 응답 기준 · 외부 fallback 없음";
-                State.CodexPath = exe; Save(); await RestorePendingLoopsAsync(); return;
+                State.CodexPath = exe; Save(); if (restoreOtherWork) await RestorePendingLoopsAsync(); return;
             }
             await client.ConnectAsync(exe, cwd, State.Provider.UseHermesChatGpt ? HermesChatGptHome : null,
                 officialChatGpt: State.Provider.UseHermesChatGpt);
@@ -383,7 +384,7 @@ public sealed partial class DeskController : IAsyncDisposable
             if (servers is { ValueKind: JsonValueKind.Object }) foreach (var server in servers.Value.EnumerateObject()) disabledMcp[server.Name] = new { enabled = false };
             State.CodexPath = exe; Save();
             connectedFingerprint = State.Provider.Fingerprint;
-            await RestorePendingLoopsAsync();
+            if (restoreOtherWork) await RestorePendingLoopsAsync();
         }
         catch { SubscriptionReady = false; AccountStatus = "연결 실패 · 설정 모델: " + State.Provider.Deployment; await client.DisposeAsync(); Save(); throw; }
     }

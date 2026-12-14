@@ -44,6 +44,36 @@ public sealed partial class DeskController
         p.ContinuationEnabled && p.RequirePlan && !p.Active && p.ResumeIdentity.Length > 0 &&
         CompactState(p) && p.Items.Any(i => !i.Terminal);
 
+    // Checks old queue metadata only. Nothing is verified, rewritten, sent or executed.
+    public string? CompactResumeBlockReason(WorkItem task)
+    {
+        if (!HasCompactResume(task)) return "이 대화에는 재개할 항목이 없거나 아직 실행 중입니다.";
+        var p = State.Processes.Last(x => x.TaskId == task.Id);
+        try { WorkQueue.Validate(p.Items); }
+        catch (HermesException)
+        {
+            return "예전 작업표에 폴더·중복 파일 또는 유효하지 않은 단계가 있습니다. 기록은 남아 있고 다시 실행하지 않았습니다. 새 작업에서 기존 결과를 먼저 읽어 확인하고 남은 단계만 정리하세요.";
+        }
+        if (p.Operations.Any(o => o.NeedsReview || !p.Items.Any(i => i.Id == o.ItemId && i.State == "verified")))
+            return "이미 시도했지만 완료가 검증되지 않은 단계가 있습니다. 기록을 보존하고 같은 작업은 다시 실행하지 않았습니다.";
+        return null;
+    }
+
+    public async Task ConnectLocalEngineForCompactResumeAsync(WorkItem task, string exe)
+    {
+        if (CompactResumeBlockReason(task) is { } blocked) throw new HermesException(blocked);
+        var p = State.Processes.Last(x => x.TaskId == task.Id);
+        if (!CanConnectCompany || !State.Provider.Validate(allowTestLoopback).IsLoopback ||
+            task.ThreadId is not { Length: > 0 } thread || p.ThreadId != thread ||
+            ResolveThreadOwner(thread) != task || task.ThreadWritable != true ||
+            task.ProviderFingerprint != State.Provider.Fingerprint ||
+            task.ModelConnectionId != ActiveModelConnection?.Id ||
+            p.ResumeIdentity != ResumeIdentity(task, p) ||
+            State.Tasks.Any(IsRunning) || Approvals.Count > 0)
+            throw new HermesException("기존 작업과 같은 로컬 모델 연결을 확인해 주세요. 다른 모델이나 계정으로 자동 전환하지 않습니다.");
+        await ConnectAsync(exe, Safety.ProjectRoot(Project(task).Root), prepareLocalModel: false, restoreOtherWork: false);
+    }
+
     public Task ResumeCompactAsync(WorkItem task)
     {
         if (!HasCompactResume(task)) throw new HermesException("현재 대화에 재개할 작업이 없습니다.");

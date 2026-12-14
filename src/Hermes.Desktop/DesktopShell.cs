@@ -156,13 +156,30 @@ public partial class MainWindow
         CompactResumeButton.IsEnabled = false;
         try
         {
-            if (desk.Engine == null || !desk.SubscriptionReady)
+            try
             {
-                MessageBox.Show(this, "Ctrl+K에서 엔진 연결을 먼저 누르세요. 서버 재시작은 필요하지 않습니다.",
-                    "엔진 연결 필요", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
+                if (desk.CompactResumeBlockReason(task) is { } blocked)
+                {
+                    MessageBox.Show(this, blocked, "저장된 작업 확인 필요", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+                if (desk.Engine == null || !desk.SubscriptionReady)
+                {
+                    if (connectingCompany) return;
+                    connectingCompany = true;
+                    Footer.Text = "이 작업의 기존 로컬 엔진에 연결하는 중…";
+                    try
+                    {
+                        var configured = desk.State.CodexPath;
+                        var exe = configured != null && File.Exists(configured) ? configured : AppServerClient.FindInstalledCodex()
+                            ?? throw new HermesException("설치된 헤르메스 엔진을 찾지 못했습니다.");
+                        await desk.ConnectLocalEngineForCompactResumeAsync(task, exe);
+                    }
+                    finally { connectingCompany = false; }
+                }
+                if (closing || CurrentTask != task) return;
+                await desk.ResumeCompactAsync(task);
             }
-            try { await desk.ResumeCompactAsync(task); }
             catch (OperationReviewRequiredException ex) { ShowOperationReview(ex.ProcessId); }
             catch (HermesException ex)
             {

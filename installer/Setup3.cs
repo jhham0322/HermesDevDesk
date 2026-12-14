@@ -8,12 +8,12 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-[assembly: AssemblyVersion("0.8.98.0")]
-[assembly: AssemblyFileVersion("0.8.98.0")]
+[assembly: AssemblyVersion("0.8.99.0")]
+[assembly: AssemblyFileVersion("0.8.99.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 internal static class Setup
 {
-    internal const string Version="0.8.98";
+    internal const string Version="0.8.99";
     internal static string Target=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","HermesDevDesk","App");
     [STAThread] static int Main(string[] args)
     {
@@ -81,8 +81,27 @@ internal static class Setup
     static string UpdateLockName(string target) {
         using(var name=new MemoryStream(Encoding.UTF8.GetBytes(target.ToUpperInvariant())))return @"Local\HermesDevDesk.UpdateV1."+Hash(name);
     }
+    static bool TryOwnUpdateGate(Mutex gate) {
+        try{return gate.WaitOne(0);}catch(AbandonedMutexException){return true;}
+    }
     static void ApplySignedUpdate(string parentArg,string expectedVersion,bool restart) {
-        ApplySignedUpdateAt(Target,parentArg,expectedVersion,restart,RestartInstalledApp);
+        string restartTarget=null,restartVersion=null;
+        bool committed=false;
+        try {
+            using(var handoff=new Mutex(false,UpdateLockName(Target)+".Handoff")) {
+                if(!TryOwnUpdateGate(handoff))throw new IOException("An update is already preparing this installation.");
+                try {
+                    ApplySignedUpdateAt(Target,parentArg,expectedVersion,restart,delegate(string target,string version){
+                        restartTarget=target;restartVersion=version;
+                    });
+                    committed=true;
+                } finally {handoff.ReleaseMutex();}
+            }
+        } finally {
+            if(restartTarget!=null)try {RestartInstalledApp(restartTarget,restartVersion);}
+            catch(IOException e){if(committed)RecordRestartFailure(e);}
+            catch(System.ComponentModel.Win32Exception e){if(committed)RecordRestartFailure(e);}
+        }
     }
     // Kept private: production always supplies the fixed installation path and argument-free restart.
     static void ApplySignedUpdateAt(string installationPath,string parentArg,string expectedVersion,bool restart,Action<string,string> restartApp) {
@@ -213,8 +232,17 @@ internal static class Setup
     static void RestartInstalledApp(string target,string version) {
         var app=RestartExecutable(target,version);
         var info=new System.Diagnostics.ProcessStartInfo(app){WorkingDirectory=target,UseShellExecute=false};
-        using(var child=System.Diagnostics.Process.Start(info))
+        using(var child=System.Diagnostics.Process.Start(info)) {
             if(child==null)throw new IOException("Updated app could not be relaunched.");
+            var timer=System.Diagnostics.Stopwatch.StartNew();
+            while(timer.Elapsed < TimeSpan.FromSeconds(20)) {
+                child.Refresh();
+                if(child.HasExited)break;
+                if(child.MainWindowHandle != IntPtr.Zero)return;
+                Thread.Sleep(100);
+            }
+            throw new IOException("The app was launched but its main window was not confirmed.");
+        }
     }
     static void SwapUpdate(string target,string stage,string backup,Action<string> validate) {
         Root(target);Root(stage);Root(backup);
@@ -242,6 +270,25 @@ internal static class Setup
         File.WriteAllText(Path.Combine(data,"preserved.txt"),"DO_NOT_CHANGE_TEST_SETTINGS");
         Directory.CreateDirectory(target);File.WriteAllText(Path.Combine(target,"version.txt"),"old");
         Directory.CreateDirectory(stage);File.WriteAllText(Path.Combine(stage,"version.txt"),"new");
+        var handoffName=UpdateLockName(target)+".Handoff";
+        var heldByOther=true;var openAfterRelease=false;
+        using(var installerIntent=new Mutex(false,handoffName)) {
+            if(!TryOwnUpdateGate(installerIntent))throw new IOException("isolated handoff gate is busy");
+            try {
+                var secondLaunch=new Thread(delegate(){
+                    using(var appIntent=new Mutex(false,handoffName)){
+                        heldByOther=!TryOwnUpdateGate(appIntent);
+                        if(!heldByOther)appIntent.ReleaseMutex();
+                    }
+                });
+                secondLaunch.IsBackground=true;secondLaunch.Start();secondLaunch.Join();
+            } finally { installerIntent.ReleaseMutex(); }
+            using(var nextLaunch=new Mutex(false,handoffName)){
+                openAfterRelease=TryOwnUpdateGate(nextLaunch);
+                if(openAfterRelease)nextLaunch.ReleaseMutex();
+            }
+        }
+        if(!heldByOther||!openAfterRelease)throw new IOException("Installer handoff gate did not serialize app launch");
         var lockFile=Path.Combine(target,"locked-fixture.bin");File.WriteAllText(lockFile,"keep");
         var notified=0;
         using(var blocked=new FileStream(lockFile,FileMode.Open,FileAccess.Read,FileShare.None)) {
@@ -265,7 +312,7 @@ internal static class Setup
         if(File.ReadAllText(Path.Combine(backup,"version.txt"))!="old"||
            File.ReadAllText(Path.Combine(data,"preserved.txt"))!="DO_NOT_CHANGE_TEST_SETTINGS")
             throw new IOException("Update altered existing data or lost old install");
-        File.WriteAllText(result,"PASS temporary lock waited out; persistent lock untouched; stage swapped; rollback on failed validation; old app and isolated user settings preserved.\n");
+        File.WriteAllText(result,"PASS handoff gate blocks early launches; temporary lock waited out; persistent lock untouched; stage swapped; rollback on failed validation; old app and isolated user settings preserved.\n");
     }
     static void InstallClean(string target,CancellationToken ct,Action<int,string> progress){
         using(var archive=Payload()){
@@ -524,7 +571,7 @@ internal sealed class SetupForm:Form{
     internal Button InstallButton=new Button{Text="새로 설치 / 재설치"},RemoveButton=new Button{Text="이 버전 제거"},CancelControl=new Button{Text="작업 취소",Enabled=false};
     internal Button LaunchButton=new Button{Text="설치한 "+Setup.Version+" 실행"};
     internal Task Last;internal string Error;internal bool Cancelled,CancelAfterProgress;internal int AutomaticLaunches;bool test;CancellationTokenSource cancellation;TextBox path=new TextBox();Label status=new Label();ProgressBar progress=new ProgressBar();
-    internal SetupForm(string target,bool testing){test=testing;Text="Hermes DevDesk 0.8.98 설치";Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);Width=700;Height=440;StartPosition=FormStartPosition.CenterScreen;MaximizeBox=false;
+    internal SetupForm(string target,bool testing){test=testing;Text="Hermes DevDesk 0.8.99 설치";Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);Width=700;Height=440;StartPosition=FormStartPosition.CenterScreen;MaximizeBox=false;
         Controls.Add(new Label{Left=24,Top=20,Width=640,Height=100,Text="독립 Windows 개발 에이전트 앱 · 사내 중계서버 연결\n.NET 런타임과 공식 CLI 포함. 실행 중인 이전 앱과 설치 파일 점유 프로세스를 강제 종료하고 App 폴더를 먼저 삭제한 뒤 새 파일을 설치합니다. 확인된 이전 설치 잔여 폴더도 정리합니다. 이력·설정은 별도 보존합니다.\n관리자 권한·방화벽·전역 설정 변경 없이 선택한 폴더에 설치합니다.\n회사 URL/모델명/API 키는 설치 후 앱에 직접 입력하세요."});
         path.SetBounds(24,130,530,28);path.Text=target;path.ReadOnly=true;var browse=new Button{Text="폴더 선택"};browse.SetBounds(565,128,100,30);browse.Enabled=false;browse.Click+=delegate{using(var d=new FolderBrowserDialog())if(d.ShowDialog(this)==DialogResult.OK)path.Text=d.SelectedPath;};
         progress.SetBounds(24,177,640,22);status.SetBounds(24,210,640,65);InstallButton.SetBounds(24,290,190,38);RemoveButton.SetBounds(237,290,190,38);CancelControl.SetBounds(450,290,215,38);var close=new Button{Text="닫기"};close.SetBounds(550,340,115,32);close.Click+=delegate{Close();};LaunchButton.SetBounds(24,340,190,32);

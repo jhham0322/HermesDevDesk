@@ -15,9 +15,21 @@ public partial class App : Application
         var root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","HermesDevDesk","App");
         if(!string.Equals(Environment.ProcessPath,Path.Combine(root,"HermesDevDesk.exe"),StringComparison.OrdinalIgnoreCase))return true;
         var lockId=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(root.ToUpperInvariant()))).ToLowerInvariant();
-        installedAppUpdateGate=new(false,@"Local\HermesDevDesk.UpdateV1."+lockId);
-        try { return appOwnsUpdateGate=installedAppUpdateGate.WaitOne(0); }
-        catch(AbandonedMutexException){return appOwnsUpdateGate=true;}
+        // Use the same lock order as the installer. A second launch cannot
+        // slip between the old app releasing its gate and the installer acquiring it.
+        using var handoff = new Mutex(false,@"Local\HermesDevDesk.UpdateV1."+lockId+".Handoff");
+        if (!TryOwnGate(handoff)) return false;
+        try
+        {
+            installedAppUpdateGate=new(false,@"Local\HermesDevDesk.UpdateV1."+lockId);
+            return appOwnsUpdateGate=TryOwnGate(installedAppUpdateGate);
+        }
+        finally { handoff.ReleaseMutex(); }
+    }
+    private static bool TryOwnGate(Mutex gate)
+    {
+        try { return gate.WaitOne(0); }
+        catch (AbandonedMutexException) { return true; }
     }
     protected override void OnExit(ExitEventArgs e)
     {
