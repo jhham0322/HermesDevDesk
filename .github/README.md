@@ -1,8 +1,10 @@
 # Hermes DevDesk
 
-**[⬇ Hermes DevDesk 최신 설치본 v0.8.97 다운로드 (Windows x64)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.97/HermesDevDesk-0.8.97-win-x64-Setup.exe)**
+**[⬇ Hermes DevDesk 최신 설치본 v0.8.98 다운로드 (Windows x64)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.98/HermesDevDesk-0.8.98-win-x64-Setup.exe)**
 
-**기존 버전 자동 업데이트:** 0.8.93 이하에서는 [0.8.94 전환판](https://github.com/jhham0322/HermesDevDesk/releases/tag/v0.8.94)을 먼저 거칩니다. 위 설치 파일은 0.8.97을 직접 설치할 때 사용하세요.
+**기존 버전 자동 업데이트:** 0.8.93 이하에서는 [0.8.94 전환판](https://github.com/jhham0322/HermesDevDesk/releases/tag/v0.8.94)을 먼저 거칩니다. 위 설치 파일은 0.8.98을 직접 설치할 때 사용하세요.
+
+**0.8.98 로컬 모델 토큰 한도 복구:** 답변 분량 때문에 생성 전에 거부된 로컬 작업 요청은 입력을 유지하고 답변 한도만 줄여 한 번 다시 시도합니다. Basalt 설정은 바뀌지 않습니다.
 
 **0.8.97 작업 재개:** 대화 한도에 가까워지면 기존 기록을 보존하고 남은 작업에 필요한 문맥만 줄입니다. 앱을 다시 열면 같은 방에서 ‘재개하기’를 사용할 수 있습니다.
 
@@ -36,7 +38,7 @@ Hermes DevDesk는 Windows에서 프로젝트와 AI 작업 대화를 관리하는
 
 | 프로그램 | 최신 버전 | 다운로드 |
 | --- | --- | --- |
-| Hermes DevDesk | **0.8.97** | [Windows x64 설치 파일](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.97/HermesDevDesk-0.8.97-win-x64-Setup.exe) · [릴리스 정보](https://github.com/jhham0322/HermesDevDesk/releases/tag/v0.8.97) |
+| Hermes DevDesk | **0.8.98** | [Windows x64 설치 파일](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.98/HermesDevDesk-0.8.98-win-x64-Setup.exe) · [릴리스 정보](https://github.com/jhham0322/HermesDevDesk/releases/tag/v0.8.98) |
 | Hermes DevDesk 자동 업데이트 전환판 | 0.8.94 | [0.8.93 이하용 전환판](https://github.com/jhham0322/HermesDevDesk/releases/tag/v0.8.94) |
 | 푸셔 (Pusher) | **1.2.12** | [SelectiveGitPush-1.2.12-win-x64-Setup.exe](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/SelectiveGitPush-1.2.12-win-x64-Setup.exe) · [이전 1.2.10](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/SelectiveGitPush-1.2.10-win-x64-Setup.exe) · [이전 1.2.8](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/SelectiveGitPush-1.2.8-win-x64-Setup.exe) |
 | SSO 요청 비교기 | **1.0.0** | [Windows 설치 파일](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/downloads/SsoRequestCheck-1.0.0-Windows-Setup.exe) |
