@@ -1,8 +1,8 @@
 # Hermes DevDesk
 
-**[⬇ Hermes DevDesk 최신 설치본 v0.8.100 다운로드 (Windows x64)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.100/HermesDevDesk-0.8.100-win-x64-Setup.exe)**
+**[⬇ Hermes DevDesk 최신 설치본 v0.8.101 다운로드 (Windows x64)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.101/HermesDevDesk-0.8.101-win-x64-Setup.exe)**
 
-**기존 버전 자동 업데이트:** 0.8.93 이하에서는 [0.8.94 전환판](https://github.com/jhham0322/HermesDevDesk/releases/tag/v0.8.94)을 먼저 거칩니다. 위 설치 파일은 0.8.100을 직접 설치할 때 사용하세요.
+**기존 버전 자동 업데이트:** 0.8.93 이하에서는 [0.8.94 전환판](https://github.com/jhham0322/HermesDevDesk/releases/tag/v0.8.94)을 먼저 거칩니다. 위 설치 파일은 0.8.101을 직접 설치할 때 사용하세요.
 
 **0.8.100 지속 모드:** 입력창에서 켜면 진척이 있는 작업을 완료 검증까지 이어갑니다. 사용자 정지와 승인 대기는 유지합니다.
 
@@ -40,7 +40,7 @@ Hermes DevDesk는 Windows에서 프로젝트와 AI 작업 대화를 관리하는
 
 | 프로그램 | 최신 버전 | 다운로드 |
 | --- | --- | --- |
-| Hermes DevDesk | **0.8.100** | [Windows x64 설치 파일](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.100/HermesDevDesk-0.8.100-win-x64-Setup.exe) · [릴리스 정보](https://github.com/jhham0322/HermesDevDesk/releases/tag/v0.8.100) |
+| Hermes DevDesk | **0.8.100** | [Windows x64 설치 파일](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.101/HermesDevDesk-0.8.101-win-x64-Setup.exe) · [릴리스 정보](https://github.com/jhham0322/HermesDevDesk/releases/tag/v0.8.101) |
 | Hermes DevDesk 자동 업데이트 전환판 | 0.8.94 | [0.8.93 이하용 전환판](https://github.com/jhham0322/HermesDevDesk/releases/tag/v0.8.94) |
 | 푸셔 (Pusher) | **1.2.12** | [SelectiveGitPush-1.2.12-win-x64-Setup.exe](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/SelectiveGitPush-1.2.12-win-x64-Setup.exe) · [이전 1.2.10](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/SelectiveGitPush-1.2.10-win-x64-Setup.exe) · [이전 1.2.8](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/SelectiveGitPush-1.2.8-win-x64-Setup.exe) |
 | SSO 요청 비교기 | **1.0.0** | [Windows 설치 파일](https://github.com/jhham0322/HermesDevDesk/raw/refs/heads/main/downloads/SsoRequestCheck-1.0.0-Windows-Setup.exe) |

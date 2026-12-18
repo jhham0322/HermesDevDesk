@@ -1,6 +1,6 @@
 # Hermes DevDesk 0.8.86
 
-## [⬇ 최신 Windows 설치본 다운로드 · v0.8.100 (64비트)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.100/HermesDevDesk-0.8.100-win-x64-Setup.exe)
+## [⬇ 최신 Windows 설치본 다운로드 · v0.8.101 (64비트)](https://github.com/jhham0322/HermesDevDesk/releases/download/v0.8.101/HermesDevDesk-0.8.101-win-x64-Setup.exe)
 
 **0.8.92:** 왼쪽 업데이트 버튼으로 서명이 확인된 새 버전을 내려받고 설치한 뒤 다시 시작합니다. 실행 중인 작업이 있으면 끝날 때까지 기다립니다.
 
