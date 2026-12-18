@@ -8,6 +8,7 @@ internal static class PersistentReconnectTests
         var projectDir = Path.Combine(root, "project"); Directory.CreateDirectory(projectDir);
         var queue = new ConcurrentQueue<Action>();
         await using var desk = new DeskController(Path.Combine(root, "isolated"), a => queue.Enqueue(a));
+        desk.State.Provider = new() { Mode = ConnectionMode.ExistingChatGptCli, UseHermesChatGpt = true };
         var project = desk.Register(projectDir);
         await desk.ConnectAsync(exe, projectDir);
         var safe = desk.NewTask(project, "Known checkpoint");
