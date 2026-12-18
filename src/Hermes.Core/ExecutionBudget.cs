@@ -43,9 +43,16 @@ public sealed partial class DeskController
         task.Transcript.Add(TranscriptPresentation.Host("중간보고", reason + "\n" + process.Checkpoint, task.TurnId));
         Save(); return true;
     }
+    internal static bool AllowsAutomaticStage(TaskProcess p, ExecutionBudget desktop, string reason) =>
+        p.ContinuationEnabled && !p.UserStopped && p.BlockKind.Length == 0 &&
+        !p.Operations.Any(o => o.NeedsReview) &&
+        (p.PersistentUntilVerified || !p.Budget.RequiresConfirmation && !desktop.RequiresConfirmation) &&
+        p.StagnantRounds < p.Budget.MaxStagnantRounds &&
+        reason is ("단계 시간 예산 도달" or "단계 라운드 예산 도달");
+
     private bool TryAdvanceStage(WorkItem task, TaskProcess p, string reason)
     {
-        if (!p.ContinuationEnabled || p.UserStopped || p.BlockKind.Length > 0 || p.Budget.RequiresConfirmation || State.Desktop.ExecutionBudget.RequiresConfirmation || p.StagnantRounds >= p.Budget.MaxStagnantRounds || reason is not ("단계 시간 예산 도달" or "단계 라운드 예산 도달")) return false;
+        if (!AllowsAutomaticStage(p, State.Desktop.ExecutionBudget, reason)) return false;
         var digest = ProgressDigest(task);
         if (digest == p.StageProgressDigest) return false;
         p.Budget = State.Desktop.ExecutionBudget.Copy();

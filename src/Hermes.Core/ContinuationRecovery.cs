@@ -56,7 +56,7 @@ public sealed partial class DeskController
             { p.State = "실행 결과 확인 필요"; p.Detail = "승인/외부 차단 또는 결과 미확인 실행을 보존했습니다. 자동 재실행하지 않습니다."; continue; }
             // A bounded checkpoint with a saved TODO graph must wait for an
             // explicit continuation, not replay the previous engine conversation.
-            if (p.ResumeIdentity.Length > 0 && !p.NeedsPlan && p.Items.Any(i => !i.Terminal))
+            if (!p.PersistentUntilVerified && p.ResumeIdentity.Length > 0 && !p.NeedsPlan && p.Items.Any(i => !i.Terminal))
             {
                 p.State = "재개 대기";
                 p.Detail = "작업 모드에서 계속해를 보내면 저장된 작업표로 남은 단계만 이어갑니다.";
@@ -85,7 +85,7 @@ public sealed partial class DeskController
         if (Engine == null || !SubscriptionReady || task.ThreadId == null || connectedFingerprint != State.Provider.Fingerprint || task.ProviderFingerprint != connectedFingerprint) throw new HermesException("같은 모델·공급자의 유효한 연결을 확인하세요.");
         var quotaClaim = p.DailyQuotaClaimedAt;
         var resumeEngine = Engine; var resumeThread = task.ThreadId; var resumeModel = task.Model; var resumeFingerprint = connectedFingerprint;
-        bool AdmissionStillValid() => quotaClaim == null || DailyQuotaRecovery.CanContinueAdmission(p, task, quotaClaim, resumeThread, resumeModel, resumeFingerprint,
+        bool AdmissionStillValid() => quotaClaim == null ? (!p.PersistentUntilVerified || !disposed && (userConfirmed || !p.UserStopped) && !p.Operations.Any(o => o.NeedsReview) && ReferenceEquals(Engine, resumeEngine) && SubscriptionReady && connectedFingerprint == resumeFingerprint && State.Provider.Fingerprint == resumeFingerprint && task.ThreadId == resumeThread && task.Model == resumeModel && !Approvals.Any(a => a.Params.Text("threadId") == resumeThread)) : DailyQuotaRecovery.CanContinueAdmission(p, task, quotaClaim, resumeThread, resumeModel, resumeFingerprint,
             !disposed && ReferenceEquals(Engine, resumeEngine) && SubscriptionReady && connectedFingerprint == resumeFingerprint && State.Provider.Fingerprint == resumeFingerprint,
             Approvals.Any(a => a.Params.Text("threadId") == resumeThread));
         bool PreserveChangedAdmission()
@@ -94,7 +94,7 @@ public sealed partial class DeskController
             // A Stop during thread/resume is final. Do not reset UserStopped or
             // overwrite a newer task's status after this asynchronous boundary.
             if (!p.UserStopped && !p.DailyQuotaCancelled)
-            { p.BlockKind = "daily_quota_admission_review"; p.State = "자동 재개 조건 변경"; p.Detail = "스레드 복원 중 연결·작업·모델 또는 승인 상태가 변경되어 실행을 시작하지 않았습니다."; }
+            { p.BlockKind = quotaClaim == null ? "resume_admission_review" : "daily_quota_admission_review"; p.State = "자동 재개 조건 변경"; p.Detail = "스레드 복원 중 연결·작업·모델 또는 승인 상태가 변경되어 실행을 시작하지 않았습니다."; }
             Save(); return true;
         }
         var root = Safety.ProjectRoot(Project(task).Root); company?.BeginTask(task.Id, task.Model, structuredWork: p.RequirePlan);

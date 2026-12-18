@@ -6,6 +6,29 @@ internal static class TaskLoopTests
     internal static async Task Run(string root, Action<bool, string> check)
     {
         Directory.CreateDirectory(root);
+        var longStore = new StateStore(Path.Combine(root, "persistent-mode"));
+        var state = new AppState();
+        state.Desktop.PersistentWorkDefault = true;
+        var shortBudget = new ExecutionBudget { MaxMinutes = 1, MaxRounds = 1, PauseAtStageLimit = true };
+        var durable = new TaskProcess { ContinuationEnabled = true, PersistentUntilVerified = true, RequirePlan = true, Budget = shortBudget };
+        state.Processes.Add(durable); longStore.Save(state);
+        var restored = longStore.Load(); var work = restored.Processes.Single();
+        check(restored.Desktop.PersistentWorkDefault && work.PersistentUntilVerified, "persistent mode survives desktop and job state reopening");
+        var clock = DateTime.UtcNow;
+        for (int hours = 0; hours <= 48; hours += 12)
+        {
+            work.StageStarted = clock.AddHours(hours).AddMinutes(-2);
+            var reason = work.Budget.Reason(work, true, clock.AddHours(hours));
+            check(DeskController.AllowsAutomaticStage(work, shortBudget, reason), $"persistent work permits ordinary stage rollover at hour {hours}");
+        }
+        work.PersistentUntilVerified = false;
+        check(!DeskController.AllowsAutomaticStage(work, shortBudget, "단계 시간 예산 도달"), "ordinary mode still honors stage confirmation");
+        work.PersistentUntilVerified = true; work.UserStopped = true;
+        check(!DeskController.AllowsAutomaticStage(work, shortBudget, "단계 라운드 예산 도달"), "user Stop wins over persistent rollover");
+        work.UserStopped = false; work.BlockKind = "permission_denied";
+        check(!DeskController.AllowsAutomaticStage(work, shortBudget, "단계 라운드 예산 도달"), "external denial wins over persistent rollover");
+        work.BlockKind = ""; work.StagnantRounds = work.Budget.MaxStagnantRounds;
+        check(!DeskController.AllowsAutomaticStage(work, shortBudget, "단계 시간 예산 도달"), "persistent mode does not spin without progress");
         var concurrentStore = new StateStore(Path.Combine(root, "concurrent-save")); var concurrentState = new AppState();
         await Task.WhenAll(Enumerable.Range(0, 30).Select(_ => Task.Run(() => concurrentStore.Save(concurrentState))));
         check(concurrentStore.SaveCount == 30 && concurrentStore.Load().Tasks.Count == 0, "concurrent loop and engine saves preserve atomic state snapshot");

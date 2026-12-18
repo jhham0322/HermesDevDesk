@@ -509,7 +509,7 @@ public sealed partial class DeskController : IAsyncDisposable
     }
 
     private ProjectEntry Project(WorkItem task) => State.Projects.Single(p => p.Id == task.ProjectId);
-    public async Task StartAsync(WorkItem task, string prompt, string model, bool writable, IReadOnlyList<ProjectImage>? images = null, string? mcpHostExe = null, IReadOnlyList<ProjectSkill>? skills = null, string? effort = null, IReadOnlyList<ProjectFileAttachment>? files = null, bool continueUntilComplete = false, bool requirePlan = false, bool textOnly = false)
+    public async Task StartAsync(WorkItem task, string prompt, string model, bool writable, IReadOnlyList<ProjectImage>? images = null, string? mcpHostExe = null, IReadOnlyList<ProjectSkill>? skills = null, string? effort = null, IReadOnlyList<ProjectFileAttachment>? files = null, bool continueUntilComplete = false, bool requirePlan = false, bool textOnly = false, bool persistentUntilVerified = false)
     {
         CheckOAuthSession();
         var engine = Engine ?? throw new HermesException("엔진에 먼저 연결하세요.");
@@ -551,6 +551,7 @@ public sealed partial class DeskController : IAsyncDisposable
         var unfinished = State.Processes.LastOrDefault(p => p.TaskId == task.Id && p.ContinuationEnabled && !p.Active && p.State != "완료" && !p.UserStopped && p.ThreadId.Length > 0 && p.ThreadId == task.ThreadId && p.BlockKind.Length == 0 && !p.Operations.Any(o => o.NeedsReview));
         if (saved == null && continueUntilComplete && unfinished != null && (unfinished.Items.Count > 0 || unfinished.NeedsPlan))
         {
+            if (persistentUntilVerified) unfinished.PersistentUntilVerified = true;
             QueueRequirement(task, prompt, images: attachments, files: selectedFiles, skills: selectedSkills);
             task.Transcript.Add(new("사용자", Safety.Redact(prompt), DateTime.UtcNow));
             await ResumeSavedProcessAsync(unfinished.Id);
@@ -580,6 +581,7 @@ public sealed partial class DeskController : IAsyncDisposable
         if (task.ThreadId == null) task.ThreadLearningVersion = textOnly ? 0 : 2;
         if (saved != null)
         {
+            if (persistentUntilVerified) saved.PersistentUntilVerified = true;
             saved.UserStopped = false;
             saved.State = "실행 중";
             saved.Decision = null;
@@ -591,7 +593,7 @@ public sealed partial class DeskController : IAsyncDisposable
         else if (continueUntilComplete && !task.IsReview)
         {
             task.ProcessEvidenceStart = Memory.Recent(MemoryScope(task), task.Id).Select(e => e.Id).DefaultIfEmpty().Max();
-            var process = BeginProcess(task, prompt, requirePlan);
+            var process = BeginProcess(task, prompt, requirePlan); process.PersistentUntilVerified = persistentUntilVerified;
             if (requirePlan)
             {
                 process.Requirements[0].PendingImages.AddRange(attachments);

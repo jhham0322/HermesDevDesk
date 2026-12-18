@@ -104,6 +104,7 @@ public sealed class DesktopPreferences
     public double InspectorWidth { get; set; } = 400;
     public int InspectorTabIndex { get; set; }
     public bool EnterToSend { get; set; } = true;
+    public bool PersistentWorkDefault { get; set; }
     public string GitExecutable { get; set; } = "git";
     public Dictionary<string, string> Drafts { get; set; } = [];
 }

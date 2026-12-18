@@ -33,6 +33,7 @@ public partial class MainWindow : Window
         InitializeComponent(); Title = "Hermes DevDesk " + AppVersion.Current; AppVersionLabel.Text = "Hermes " + AppVersion.Current; InitializeMaximizeBounds(); InitializeWindowFrame();
         desk = new(data, a => Dispatcher.BeginInvoke(a)); desk.Changed += Refresh; desk.StreamChanged += QueueRefresh; desk.TranscriptStreamChanged += QueueTranscriptRefresh;
         ShowProgressSummaries.IsChecked = desk.State.Desktop.ShowProgressSummaries;
+        PersistentWork.IsChecked = desk.State.Desktop.PersistentWorkDefault;
         InitializeWindowPersistence();
         InitializeShell();
         InitializeAttachments();
@@ -108,6 +109,7 @@ public partial class MainWindow : Window
         TaskDetails.Text = CurrentTask == null ? "선택한 작업 없음" : Review.Detail(desk.State, CurrentTask);
         Writable.IsEnabled = CurrentTask == null || !DeskController.IsRunning(CurrentTask);
         ContinueUntilComplete.IsEnabled = CurrentTask == null || !DeskController.IsRunning(CurrentTask);
+        PersistentWork.IsEnabled = ContinueUntilComplete.IsEnabled;
         RequirementMode.IsEnabled = CurrentTask?.Status is "실행 중" or "계속 실행 대기";
         if (!RequirementMode.IsEnabled) RequirementMode.SelectedIndex = 0;
         Writable.IsChecked = CurrentTask?.IsReview != true;
@@ -431,6 +433,12 @@ public partial class MainWindow : Window
         finally { sendingFromComposer = false; StartButton.IsEnabled = CanSubmit(); }
     });
 
+    private void PersistentWork_Click(object sender, RoutedEventArgs e)
+    {
+        desk.State.Desktop.PersistentWorkDefault = PersistentWork.IsChecked == true;
+        desk.Save();
+    }
+
     private async Task SubmitComposerDraftAsync()
     {
         if (string.IsNullOrWhiteSpace(Prompt.Text)) { if (pendingImages.Count + pendingFiles.Count == 0) { Footer.Text = "질문을 입력하세요."; Prompt.Focus(); return; } Prompt.Text = "첨부한 이미지와 파일을 확인하고 내용을 설명해 주세요."; }
@@ -454,7 +462,8 @@ public partial class MainWindow : Window
         }
         var prompt = Prompt.Text; var task = CurrentTask;
         var hasAttachments = pendingImages.Count + pendingFiles.Count + pendingSkills.Count > 0;
-        var usePlan = ContinueUntilComplete.IsChecked == true && !(!hasAttachments && DeskController.IsPlainConversation(prompt));
+        var persistent = PersistentWork.IsChecked == true && (hasAttachments || !DeskController.IsPlainConversation(prompt));
+        var usePlan = persistent || ContinueUntilComplete.IsChecked == true && !(!hasAttachments && DeskController.IsPlainConversation(prompt));
         var textOnly = !hasAttachments && !usePlan;
         var project = CurrentProject!;
         var images = pendingImages.ToList();
@@ -512,7 +521,7 @@ public partial class MainWindow : Window
         SetInitialConversationTitle(task, prompt);
         var waitingForLocal = desk.ActiveModelConnection?.LocalLauncher != null;
         if (waitingForLocal) { connectingCompany = true; Refresh(); Footer.Text = "선택한 로컬 모델의 Ollama 준비 상태를 확인하는 중입니다…"; }
-        try { await desk.StartAsync(task, prompt, chosenModel, writable, images, skills: skills, effort: effort, files: files, continueUntilComplete: usePlan, requirePlan: usePlan, textOnly: textOnly); }
+        try { await desk.StartAsync(task, prompt, chosenModel, writable, images, skills: skills, effort: effort, files: files, continueUntilComplete: usePlan, requirePlan: usePlan, textOnly: textOnly, persistentUntilVerified: persistent); }
         finally { if (waitingForLocal) { connectingCompany = false; Refresh(); } }
         CompleteSubmittedDraft(task, prompt, images, files, skills);
     }
