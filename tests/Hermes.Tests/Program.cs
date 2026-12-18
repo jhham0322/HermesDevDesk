@@ -52,6 +52,22 @@ if (args.Contains("app-server"))
         using var d = JsonDocument.Parse(line); var e = d.RootElement;
         if (!e.TryGetProperty("method", out var m)) { Console.WriteLine(JsonSerializer.Serialize(new { method = "fixture/answered", @params = new { } })); continue; }
         if (!e.TryGetProperty("id", out var id)) continue;
+        if (m.GetString() == "fixture/disconnect") return;
+        if (m.GetString() == "account/read")
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new { id=id.Clone(), result=new { account = new { type="chatgpt" } } })); continue;
+        }
+        if (m.GetString() == "thread/resume" && e.GetProperty("params").Text("threadId").StartsWith("PERSISTENT_FIXTURE_", StringComparison.Ordinal))
+        {
+            var p=e.GetProperty("params");
+            Console.WriteLine(JsonSerializer.Serialize(new { id=id.Clone(), result=new { thread=new { id=p.Text("threadId") },
+                cwd=p.Text("cwd"), modelProvider=p.Text("modelProvider"), sandbox=new { type="dangerFullAccess" } } })); continue;
+        }
+        if (m.GetString() == "turn/start" && e.GetProperty("params").Text("threadId").StartsWith("PERSISTENT_FIXTURE_", StringComparison.Ordinal))
+        {
+            fixtureCommands++; fixtureTurnInput=e.GetProperty("params").GetRawText();
+            Console.WriteLine(JsonSerializer.Serialize(new { id=id.Clone(), result=new { turn=new { id="persistent-fixture-turn" } } })); continue;
+        }
         if (m.GetString()=="fixture/terminal-stats")
         {
             Console.WriteLine(JsonSerializer.Serialize(new{id=id.Clone(),result=new{checks=terminalChecks,interrupts}}));continue;
@@ -139,6 +155,7 @@ if (args.Contains("--resume-only"))
     Console.WriteLine("RESUME: " + node["resumeVerified"]); File.WriteAllText(reportPath, node.ToJsonString(new JsonSerializerOptions { WriteIndented = true })); return;
 }
 var baseDir = Path.Combine(Environment.CurrentDirectory, "artifacts", "test-scratch", "Hermes-tests-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(baseDir);
+if (args.Contains("--persistent-reconnect-only")) { await PersistentReconnectTests.Run(baseDir, Environment.ProcessPath!); return; }
 if (args.Contains("--terminal-engine")) { await CompanyEngineTests.Run(baseDir, args[Array.IndexOf(args, "--codex") + 1], Path.Combine(baseDir,"result.json"));return; }
 if (args.Contains("--compact-restart-engine")) { await CompactRestartTests.Run(baseDir, args[Array.IndexOf(args, "--codex") + 1], args.Contains("--overflow-checkpoint"), args.Contains("--auto-compact"), args.Contains("--proactive"));return; }
 if (args.Contains("--terminal-checks")) { await TerminalChecks.Run(baseDir);return; }

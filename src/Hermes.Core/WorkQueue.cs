@@ -160,6 +160,24 @@ public static class WorkQueue
     private static object OperationReference(OperationReceipt operation) =>
         new { operation.Key, operation.ItemId, operation.State, operation.MethodDigest, operation.ExitCode, operation.ResultReceived, operation.RecordingPending };
 
+    internal static string ShortContinuation(TaskProcess process, string recovery)
+    {
+        var next = Next(process);
+        var pending = process.Requirements.Where(r => !r.Planned).ToArray();
+        var result = JsonSerializer.Serialize(new
+        {
+            next = next == null ? null : new { next.Id, title = Excerpt(next.Title, 100), acceptance = Excerpt(next.Acceptance, 240) },
+            todo = process.Items.Where(i => !i.Terminal && i != next).Take(2)
+                .Select(i => new { i.Id, title = Excerpt(i.Title, 80) }),
+            remaining = process.Items.Count(i => !i.Terminal),
+            verified = process.Items.Count(i => i.State == "verified"),
+            pending = pending.Length,
+            requestIds = pending.Take(3).Select(r => r.Id),
+            recovery
+        }, new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        return result;
+    }
+
     internal static string ContinuationSummary(TaskProcess process)
     {
         var next = Next(process);

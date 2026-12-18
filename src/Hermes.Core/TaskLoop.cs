@@ -130,7 +130,7 @@ public sealed partial class DeskController
         if (process.LastCompletedTurnId == turn.Text("id") || !process.CompletedTurnIds.Add(turn.Text("id"))) return;
         process.LastCompletedTurnId = turn.Text("id");
         process.DailyQuotaClaimedAt = null;
-        if (process.UserStopped || process.State == "종료 중" || status == "interrupted") { EndProcess(task, "종료됨", "사용자 또는 엔진이 실행을 중단했습니다."); task.Status = "중단됨"; return; }
+        if (process.UserStopped || process.State == "종료 중" || status == "interrupted" && !process.PersistentUntilVerified) { EndProcess(task, "종료됨", "사용자 또는 엔진이 실행을 중단했습니다."); task.Status = "중단됨"; return; }
         if (process.BlockKind == "project_boundary" && !process.Operations.Any(o => o.NeedsReview) && !Approvals.Any(a => a.Params.Text("threadId") == task.ThreadId))
         {
             process.Decision = null;
@@ -155,7 +155,13 @@ public sealed partial class DeskController
         if (process.Operations.Any(o => o.NeedsReview)) { process.BlockKind = "uncertain_operation"; EndProcess(task, "실행 결과 확인 필요", "완료 여부를 확인하지 못한 실행이 있어 중복 실행을 막았습니다."); task.Status = "실행 결과 확인 필요"; Save(); return; }
 
         if (process.State == "종료 중") { EndProcess(task, "종료됨", "사용자가 프로세스를 종료했습니다."); task.Status = "중단됨"; return; }
-        if (status == "interrupted") { EndProcess(task, "종료됨", "사용자 또는 엔진이 실행을 중단했습니다."); return; }
+        if (status == "interrupted")
+        {
+            if (CanSafelyRecover(process) && process.ConsecutiveFailures == 0)
+            { process.ConsecutiveFailures++; process.Decision = null; process.Detail = RecoveryInstruction; ScheduleContinuation(task, process); Save(); return; }
+            EndProcess(task, "연결 복구 필요", "중단이 반복되었습니다. 완료 처리하지 않고 저장된 지점을 보존했습니다.");
+            task.Status = "연결 복구 필요"; SaveCheckpoint(process); return;
+        }
         if (process.BlockKind == "response_context_limit" ||
             turn.Property("error") is { ValueKind: JsonValueKind.Object } overflow && ProviderErrors.IsContextLimitMessage(overflow.GetRawText()))
         {
@@ -231,6 +237,19 @@ public sealed partial class DeskController
         process.StagnantRounds = digest == process.LastProgressDigest && !process.Requirements.Any(r => r.HasPendingAttachments)
             ? process.StagnantRounds + 1 : 0;
         process.LastProgressDigest = digest;
+        if (TryAlternateRecovery(task, process, status)) return;
+        if (status == "failed" && IsTransientTurnFailure(turn) && CanSafelyRecover(process) &&
+            process.ConsecutiveFailures < 3 && !Approvals.Any(a => a.Params.Text("threadId") == task.ThreadId))
+        {
+            process.ConsecutiveFailures++;
+            process.Decision = null;
+            process.Detail = RecoveryInstruction;
+            process.StageStarted = DateTime.UtcNow; process.StageRoundOffset = process.Round - 1;
+            process.StagnantRounds = 0; process.BudgetReason = "";
+            ScheduleContinuation(task, process);
+            Save();
+            return;
+        }
         if (PauseAtBoundary(task, process)) return;
         if (status == "completed" && process.RequirePlan && !process.NeedsPlan &&
             process.Items.Any(i => !i.Terminal) && process.Requirements.All(r => r.Planned && !r.HasPendingAttachments) &&
@@ -260,6 +279,7 @@ public sealed partial class DeskController
     {
         process.State = "다음 실행 대기"; process.Updated = DateTime.UtcNow;
         task.Status = "계속 실행 대기";
+        if (loopWaits.Remove(task.Id, out var previous)) { previous.Cancel(); previous.Dispose(); }
         var cancellation = new CancellationTokenSource(); loopWaits[task.Id] = cancellation;
         _ = QueueLoopAsync(task, process, Engine, cancellation.Token);
     }
@@ -279,8 +299,10 @@ public sealed partial class DeskController
     {
 
         if (disposed || engine == null || engine != Engine || ActiveProcess(task) != process || process.State != "다음 실행 대기") return;
-        if (PauseAtBoundary(task, process)) return;
+        if (process.Detail != RecoveryInstruction && PauseAtBoundary(task, process)) return;
         if (loopWaits.Remove(task.Id, out var wait)) wait.Dispose();
+        if (CanSafelyRecover(process) && !engine.Connected && TryRecoverCheckpointConnection(task, process, engine, State.CodexPath, Project(task).Root)) return;
+        var transportAttempted = false;
         try
         {
             CheckOAuthSession();
@@ -291,13 +313,18 @@ public sealed partial class DeskController
             var root = Safety.ProjectRoot(Project(task).Root);
             var automatic = !task.IsReview;
             var policy = new { type = "dangerFullAccess" };
-            var prompt = "Continue the original authorized objective. Do the remaining work and verify its outcome; do not merely repeat a status message. " + (task.ThreadLearningVersion == 1 ? LegacyLoopInstructions : LoopInstructions) + "\nOriginal objective and saved checkpoint:\n" + (task.ThreadLearningVersion == 1 ? string.Join("\n\nAdditional authorized request:\n", process.Requirements.Select(r => r.Text)) : WorkQueue.ContinuationSummary(process)) + (process.OutputLimitContinuations > 0 || process.OutputContinuationTail.Length > 0
+            var prompt = process.PersistentUntilVerified && task.ThreadLearningVersion != 1 && task.ThreadMcpEnabled == true
+                ? "Continue the authorized work in this thread. Keep the TODO to a few deliverable checks. Use hermes_task status/read_request for exact saved requirements and plan details if needed; a preview is not a requirement. Verify every requirement before completing. Never replay verified or uncertain actions, switch providers, or bypass approvals. For a recoverable error inspect the evidence, try a different safe method, and continue other authorized items. Preserve any real blocker. " +
+                    WorkQueue.ShortContinuation(process, process.Detail == RecoveryInstruction ? RecoveryInstruction : "") +
+                    (process.OutputLimitContinuations > 0 ? "\nContinue after the last delivered passage without repeating it." : "")
+                : "Continue the original authorized objective. Do the remaining work and verify its outcome; do not merely repeat a status message. " + (task.ThreadLearningVersion == 1 ? LegacyLoopInstructions : LoopInstructions) + "\nOriginal objective and saved checkpoint:\n" + (task.ThreadLearningVersion == 1 ? string.Join("\n\nAdditional authorized request:\n", process.Requirements.Select(r => r.Text)) : WorkQueue.ContinuationSummary(process)) + (process.OutputLimitContinuations > 0 || process.OutputContinuationTail.Length > 0
                 ? "\nThe previous output reached its token limit. Continue only from the saved point in a short section. Do not restate delivered text or repeat completed operations. Last delivered excerpt: " + JsonSerializer.Serialize(process.OutputContinuationTail)
                 : "\n" + Memory.Context(MemoryScope(task), WorkQueue.Next(process)?.Title ?? process.Goal));
+            if (process.Detail == RecoveryInstruction) process.Detail = "";
             task.Transcript.Add(new("자동 계속", $"{process.Round}회차 · 미완료 작업을 이어서 수행합니다.", DateTime.UtcNow)); Save();
             var input = new List<object> { new { type = "text", text = prompt } };
             var drmSkill = DocumentSkill.Find(root, []);
-            input.Add(new { type = "text", text = DocumentSkill.Instructions(drmSkill) });
+            if (!process.PersistentUntilVerified || drmSkill != null) input.Add(new { type = "text", text = DocumentSkill.Instructions(drmSkill) });
             var queued = process.Requirements.Where(r => r.HasPendingAttachments).ToArray();
             var skills = queued.SelectMany(r => ProjectSkills.Validate(root, r.PendingSkills)).Distinct().ToList();
             if (drmSkill != null && process.Requirements.Any(r => (!r.Planned || r.HasPendingAttachments) &&
@@ -317,6 +344,7 @@ public sealed partial class DeskController
                 sentImages.AddRange(images);
                 sentFiles.AddRange(requirement.PendingFiles);
             }
+            transportAttempted = true;
             var result = await engine.RequestAsync("turn/start", new { threadId = task.ThreadId, cwd = root, model = EngineModel(task.Model), effort = task.ReasoningEffort.Length == 0 ? null : task.ReasoningEffort, summary = "auto", approvalPolicy = automatic ? "never" : "on-request", approvalsReviewer = "user", sandboxPolicy = policy, input });
             RecordAttachments(task, sentImages, sentFiles, skills);
             foreach (var requirement in queued) requirement.ClearAttachments();
@@ -334,6 +362,18 @@ public sealed partial class DeskController
         {
             if (ActiveProcess(task) != process) return;
             if (TryScheduleDailyQuotaRpc(task, process, ex, DateTimeOffset.UtcNow)) return;
+            if (process.PersistentUntilVerified && transportAttempted)
+            {
+                process.BlockKind = "uncertain_turn_admission";
+                if (task.TurnId != null) { SetUnconfirmed(task, process.UserStopped); _ = QueryTerminalAsync(task); }
+                else
+                {
+                    EndProcess(task, "실행 결과 확인 필요", "요청 접수 여부가 확인되지 않아 중복 실행하지 않았습니다. " + ConnectionErrors.Describe(ex));
+                    task.Status = "실행 결과 확인 필요";
+                    SaveCheckpoint(process);
+                }
+                return;
+            }
             EndProcess(task, "연결 복구 필요", ConnectionErrors.Describe(ex)); task.Status = "연결 복구 필요";
             task.Transcript.Add(new("자동 실행 오류", ConnectionErrors.Describe(ex), DateTime.UtcNow)); Save();
         }

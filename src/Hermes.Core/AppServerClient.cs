@@ -15,11 +15,12 @@ public sealed class AppServerClient : IAsyncDisposable
     private readonly SemaphoreSlim writer = new(1, 1);
     private long nextId;
     private bool closing;
+    private volatile bool transportEnded;
     public event Action<ServerEvent>? Notification;
     public event Action<ServerRequest>? Approval;
     public event Action<string>? Diagnostic;
     public event Action? Disconnected;
-    public bool Connected => process is { HasExited: false } && !closing;
+    public bool Connected => process is { HasExited: false } && !closing && !transportEnded;
     public async Task ConnectAsync(string exe, string cwd, string? isolatedHome = null, Uri? companyBridge = null, string? bridgeKey = null, string? deployment = null, Dictionary<string, object>? mcpServers = null, ChatGptLease? chatGptPlan = null, bool officialChatGpt = false)
     {
         if (process != null) throw new InvalidOperationException("이미 연결되었습니다.");
@@ -145,6 +146,7 @@ public sealed class AppServerClient : IAsyncDisposable
         catch (Exception ex) { if (!closing) Diagnostic?.Invoke(ConnectionErrors.Describe(ex)); }
         finally
         {
+            transportEnded = true;
             foreach (var c in pending.Values) c.TrySetException(new HermesException("App Server 연결 종료"));
             pending.Clear(); pendingMethods.Clear();
             if (!closing) Disconnected?.Invoke();

@@ -51,6 +51,8 @@ public sealed class TaskProcess
     public int OutputLimitContinuations { get; set; }
     public string OutputContinuationTail { get; set; } = "";
     public int ConsecutiveFailures { get; set; }
+    public int RecoveryAtVerifiedCount { get; set; } = -1;
+    public int ConnectionRecoveryAttempts { get; set; }
     public string Detail { get; set; } = "완료 근거를 확인할 때까지 자동으로 이어갑니다.";
     public string? Decision { get; set; }
     public string LastCompletedTurnId { get; set; } = "";

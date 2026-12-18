@@ -294,7 +294,7 @@ public sealed partial class DeskController : IAsyncDisposable
         client.Disconnected += () => dispatch(() =>
         {
             if (!ReferenceEquals(Engine, client)) return;
-            ComputerStopRequested?.Invoke(null); SubscriptionReady = false; AccountStatus = "연결 끊김"; Approvals.Clear();
+            ComputerStopRequested?.Invoke(null); SubscriptionReady = false; AccountStatus = "연결 끊김";
             foreach (var t in State.Tasks.Where(IsRunning))
             {
                 if (terminalWatches.ContainsKey(t.Id))
@@ -303,10 +303,22 @@ public sealed partial class DeskController : IAsyncDisposable
                     SetUnconfirmed(t, t.Status == "중단 중");
                     continue;
                 }
+                if (ActiveProcess(t) is { PersistentUntilVerified: true } persistent)
+                {
+                    if (TryRecoverCheckpointConnection(t, persistent, client, exe, cwd)) continue;
+                    if (t.Status is "시작 중" or "실행 중" or "승인 대기" or "중단 중")
+                    {
+                        if (t.TurnId != null) { SetUnconfirmed(t, persistent.UserStopped || t.Status == "중단 중"); continue; }
+                        persistent.BlockKind = "uncertain_turn_admission";
+                        EndProcess(t, "실행 결과 확인 필요", "연결이 끊겨 요청 접수 여부가 확인되지 않았습니다. 중복 실행하지 않습니다.");
+                        t.Status = "실행 결과 확인 필요"; SaveCheckpoint(persistent); continue;
+                    }
+                }
                 EndProcess(t, "연결 끊김", "엔진 연결이 종료되었습니다.");
                 t.Status = "연결 끊김 · 재개 가능";
                 t.TurnId = null;
             }
+            Approvals.Clear();
             Save();
         });
         try
